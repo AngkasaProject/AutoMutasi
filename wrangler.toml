@@ -4,7 +4,7 @@ compatibility_date = "2025-11-01"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
-PUBLIC_BASE_URL = "https://qris-gateway.yogasapputra123.workers.dev"
+PUBLIC_BASE_URL = "https://qris.angkasaproject.web.id"
 
 [assets]
 directory = "./public"
