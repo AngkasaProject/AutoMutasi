@@ -16,8 +16,8 @@ services:
       LISTENER_API_KEY: ${LISTENER_API_KEY:-}
       STATIC_QRIS: ${STATIC_QRIS:-}
       ORDER_TTL_MINUTES: ${ORDER_TTL_MINUTES:-30}
-    expose:
-      - "3000"
+    ports:
+      - "3005:3000"
     volumes:
       - gateway-data:/app/data
     healthcheck:
@@ -30,16 +30,6 @@ services:
       timeout: 3s
       start_period: 10s
       retries: 3
-
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    restart: unless-stopped
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
-    depends_on:
-      qris-gateway:
-        condition: service_healthy
 
 volumes:
   gateway-data:
