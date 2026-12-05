@@ -23,6 +23,7 @@ const navigation = [
       { id: 'accounts', label: 'Available Accounts' },
       { id: 'create-order', label: 'Create Order' },
       { id: 'hosted-checkout', label: 'Hosted Payment Page' },
+      { id: 'payment-link', label: 'PaymentLink' },
       { id: 'qris-image', label: 'QRIS Image' },
       { id: 'order-status', label: 'Order Status' }
     ]
@@ -57,6 +58,11 @@ const hostedRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
   --header "Content-Type: application/json" \\
   --header "X-API-Key: $QRIS_API_KEY" \\
   --data '{"invoice_id":"INV-2003","amount":75000,"payment_method":"account","account_id":"ACCOUNT_ID","checkout_mode":"hosted","return_url":"https://shop.example/checkout/complete"}'`
+
+const hostedChoiceRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
+  --header "Content-Type: application/json" \\
+  --header "X-API-Key: $QRIS_API_KEY" \\
+  --data '{"invoice_id":"INV-2004","amount":75000,"checkout_mode":"hosted","return_url":"https://shop.example/checkout/complete"}'`
 
 const webhookVerification = `const { createHmac, timingSafeEqual } = require('node:crypto')
 
@@ -100,7 +106,7 @@ function DocSection({
 
 const errors = [
   { id: 'invalid-order', status: '400', when: 'invoice_id atau amount hilang/tidak valid', action: 'Gunakan invoice_id 1-80 karakter yang valid dan amount integer positif.' },
-  { id: 'invalid-method', status: '400', when: 'payment_method bukan qris atau account', action: 'Kirim qris atau account; jika tidak dikirim, metode default adalah qris.' },
+  { id: 'invalid-method', status: '400', when: 'payment_method bukan qris atau account', action: 'Kirim qris/account; payment_method boleh tidak dikirim hanya untuk checkout_mode hosted.' },
   { id: 'invalid-qris-id', status: '400', when: 'qris_id tidak berisi empat digit', action: 'Kirim ID profil QRIS empat digit yang aktif pada environment key.' },
   { id: 'invalid-unique-code', status: '400', when: 'unique_code atau nominal dasar tidak valid', action: 'Gunakan unique_code integer 1-999 dan nominal yang aman untuk penambahan kode.' },
   { id: 'invalid-account', status: '400', when: 'account_id transfer tidak ada atau formatnya salah', action: 'Ambil ID dari GET /api/v1/accounts dan kirim pada order transfer.' },
@@ -288,13 +294,13 @@ export function ApiDocsView() {
               <h3 className="font-semibold">Hosted payment page (opsional)</h3>
               <p>
                 Kirim <code>checkout_mode: &quot;hosted&quot;</code> dan <code>return_url</code> saat membuat order.
-                Metode pembayaran tetap dipilih aplikasi Anda sebelum order dibuat. Gateway membuat URL unik yang
-                hanya menampilkan instruksi pembayaran order tersebut.
+                Jika <code>payment_method</code> dikirim, metode tetap dipatok agar integrasi yang sudah ada tidak
+                berubah. Jika tidak dikirim, pelanggan memilih QRIS atau transfer di halaman hosted. Sertakan
+                <code> account_id</code> untuk mematok rekening transfer; jika tidak, pelanggan memilih rekening aktif.
               </p>
               <p>
-                Simpan <code>checkout_url</code> di record order aplikasi Anda. Jika pelanggan menutup tab, tombol
-                “Lanjutkan pembayaran” harus membuka kembali URL yang sama selama order belum kedaluwarsa—jangan
-                membuat order baru hanya karena halaman ditutup.
+                Simpan <code>checkout_url</code> di record invoice aplikasi Anda. Jika pelanggan menutup tab, buka
+                URL yang sama selama tagihan belum kedaluwarsa—jangan membuat order baru hanya karena halaman ditutup.
               </p>
               <CodeBlock>{`<a href={order.checkout_url} target="_blank" rel="noopener noreferrer">
   Checkout / Lanjutkan pembayaran
@@ -315,7 +321,28 @@ export function ApiDocsView() {
               order kedaluwarsa. Jika link hilang/terkompromi, rotasi link mencabut URL lama.
             </p>
           </DocSection>
-
+          <DocSection
+            id="payment-link"
+            title="PaymentLink"
+            description="Tagihan nominal tetap yang dibuat dari dashboard dan dibagikan sebagai tautan."
+          >
+            <p>
+              Buat PaymentLink melalui menu PaymentLink di dashboard. Invoice ID dibuat otomatis, deskripsi bersifat
+              opsional, dan nominal tetap sama dengan yang dimasukkan. Pelanggan memakai halaman hosted yang sama
+              untuk memilih QRIS atau rekening aktif. PaymentLink menggunakan satu order; jika QRIS dipilih, kode
+              unik tidak ditambahkan agar nominal tetap persis.
+            </p>
+            <p>
+              Link berlaku mengikuti TTL order. Daftar PaymentLink menampilkan status dan masa berlaku. Jika URL
+              hilang, terbitkan URL baru dari daftar untuk mencabut token sebelumnya. Pembatalan PaymentLink menutup
+              order yang masih pending. Mengunjungi ulang link yang sama melanjutkan tagihan yang sama, bukan membuat
+              tagihan kedua.
+            </p>
+            <p>
+              PaymentLink berbeda dari Branding checkout: pengaturan branding hanya mengubah nama merchant, logo,
+              dan warna halaman hosted; tidak membuat tagihan.
+            </p>
+          </DocSection>
           <DocSection id="endpoints" title="Available Endpoints">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] text-left text-sm">
@@ -328,6 +355,7 @@ export function ApiDocsView() {
                   <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/v1/orders/{'{invoice_id}'}</code></td><td className="py-2">Ambil status dan detail order.</td></tr>
                   <tr><td className="py-2 pr-3">POST</td><td className="py-2 pr-3"><code>/api/v1/orders/{'{invoice_id}'}/checkout-link</code></td><td className="py-2">Rotasi URL hosted untuk order pending.</td></tr>
                   <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/public/checkout/{'{token}'}</code></td><td className="py-2">Ambil instruksi hosted checkout; token di URL menjadi akses.</td></tr>
+                  <tr><td className="py-2 pr-3">POST</td><td className="py-2 pr-3"><code>/api/public/checkout/{'{token}'}/select-method</code></td><td className="py-2">Pilih QRIS atau transfer; transfer menerima account_id.</td></tr>
                   <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/public/checkout/{'{token}'}/status</code></td><td className="py-2">Polling status hosted checkout; tidak memerlukan API Key.</td></tr>
                 </tbody>
               </table>
@@ -364,7 +392,8 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
             <h3 className="font-semibold">QRIS</h3>
             <p>
               <code>qris_id</code> wajib berisi ID empat digit dari profil QRIS. <code>payment_method</code> boleh
-              tidak dikirim karena default-nya adalah <code>qris</code>.
+              tidak dikirim karena default-nya adalah <code>qris</code> untuk direct/embedded. Pada hosted, jika
+              tidak dikirim pelanggan memilih metode pada halaman checkout.
             </p>
             <CodeBlock>{qrisRequest}</CodeBlock>
             <h3 className="font-semibold">Transfer rekening</h3>
@@ -393,8 +422,8 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
             <CodeBlock>{hostedRequest}</CodeBlock>
             <p>
               Response hosted menambahkan <code>checkout_mode</code> dan <code>checkout_url</code>. URL dibuat
-              satu kali untuk order itu; simpan di backend aplikasi agar tombol lanjut pembayaran dapat membuka
-              kembali halaman yang sama setelah tab ditutup.
+              satu kali untuk order itu; simpan di backend aplikasi agar halaman yang sama dapat dibuka kembali.
+              Request di atas mengunci metode transfer yang sudah dipilih.
             </p>
             <CodeBlock>{`{
   "invoice_id": "INV-2003",
@@ -405,7 +434,25 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
   "checkout_url": "${serverOrigin}/#/pay/<opaque-token>"
 }`}</CodeBlock>
             <p>
-              Payment page menampilkan QRIS PNG atau detail rekening, lalu memeriksa status secara berkala.
+  Untuk alur ala Snap, jangan kirim <code>payment_method</code>. Hosted session menunggu pelanggan
+  memilih QRIS atau rekening, sedangkan invoice yang sama dapat langsung dipoll:
+            </p>
+            <CodeBlock>{hostedChoiceRequest}</CodeBlock>
+            <CodeBlock>{`{
+  "invoice_id": "INV-2004",
+  "amount": 75000,
+  "payment_method": null,
+  "status": "PENDING",
+  "checkout_mode": "hosted",
+  "checkout_url": "${serverOrigin}/#/pay/<opaque-token>"
+}`}</CodeBlock>
+            <p>
+  Pelanggan memilih QRIS atau rekening aktif pada halaman. QRIS memakai kode unik seperti order QRIS
+  biasa; transfer memakai nominal persis yang diminta. Jika <code>account_id</code> disertakan pada
+  request tanpa metode, pilihan rekening transfer dipatok ke rekening tersebut.
+            </p>
+            <p>
+  Halaman hosted menampilkan QRIS PNG atau detail rekening, lalu memeriksa status secara berkala.
               Setelah listener atau admin mengonfirmasi order sebagai <code>PAID</code>, halaman mengarahkan
               pelanggan kembali dengan query <code>payment_status</code> dan <code>invoice_id</code>. Jangan
               menandai pembayaran lunas hanya karena browser kembali ke aplikasi; verifikasi status melalui API
@@ -419,7 +466,10 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
 X-API-Key: $QRIS_API_KEY`}</CodeBlock>
             <p>
               Endpoint publik checkout menggunakan token sebagai bearer credential dan mengembalikan data minimal
-              yang diperlukan untuk membayar. Jangan mengirim token ke analitik atau log yang dapat diakses publik.
+              yang diperlukan untuk membayar. Untuk memilih metode pada sesi yang belum dipilih, halaman checkout
+              mengirim <code>POST /api/public/checkout/{'{token}'}/select-method</code> dengan
+              <code> payment_method</code> (`qris` atau `account`) dan, untuk transfer, <code>account_id</code>.
+              Jangan mengirim token ke analitik atau log yang dapat diakses publik.
               Setelah order kedaluwarsa, buat order baru dari aplikasi jika pelanggan ingin mencoba lagi.
             </p>
           </DocSection>

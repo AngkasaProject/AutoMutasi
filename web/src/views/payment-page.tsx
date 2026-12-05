@@ -44,7 +44,7 @@ export function PaymentPageView() {
     try {
       await api.updateCheckoutBranding({ merchant_name: merchantName, accent_color: accentColor })
       brandingQuery.refresh()
-      toast.success('Tampilan payment page berhasil disimpan.')
+      toast.success('Branding checkout berhasil disimpan.')
     } catch (error) {
       toast.error(`Pengaturan payment page gagal disimpan: ${(error as Error).message}`)
     } finally {
@@ -91,12 +91,12 @@ export function PaymentPageView() {
   return (
     <div className="flex flex-col gap-4 px-4 py-4 md:py-6 lg:px-6">
       {brandingQuery.error ? (
-        <p role="alert" className="text-destructive text-sm">Gagal memuat pengaturan payment page: {brandingQuery.error}</p>
+        <p role="alert" className="text-destructive text-sm">Gagal memuat branding checkout: {brandingQuery.error}</p>
       ) : null}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(280px,0.7fr)_minmax(0,1.3fr)]">
         <Card>
           <CardHeader>
-            <CardTitle>Custom Payment Page</CardTitle>
+            <CardTitle>Branding checkout</CardTitle>
             <CardDescription>
               Atur identitas dan warna halaman checkout untuk environment {environment}. Perubahan berlaku untuk checkout hosted berikutnya.
             </CardDescription>

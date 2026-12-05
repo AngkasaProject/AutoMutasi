@@ -36,8 +36,25 @@ test('migration adds hosted checkout storage to existing databases', t => {
   const migrated = JSON.parse(result.stdout);
   assert.ok(migrated.columns.includes('checkout_return_url'));
   assert.ok(migrated.tables.includes('checkout_links'));
+  assert.ok(migrated.tables.includes('checkout_sessions'));
   assert.ok(migrated.tables.includes('checkout_return_origins'));
   assert.ok(migrated.tables.includes('checkout_brand_profiles'));
   assert.ok(migrated.columns.includes('checkout_return_url'));
   assert.ok(migrated.profileColumns.includes('source_image_key'));
+});
+
+test('D1 migration creates the same checkout session storage', () => {
+  const migrationFile = path.resolve(__dirname, '..', 'migrations', '0003_checkout_sessions.sql');
+  const migration = fs.readFileSync(migrationFile, 'utf8');
+  const database = new Database(':memory:');
+  try {
+    database.exec(migration);
+    const columns = database.prepare('PRAGMA table_info(checkout_sessions)').all().map(row => row.name);
+    assert.ok(columns.includes('invoice_id'));
+    assert.ok(columns.includes('token_hash'));
+    assert.ok(columns.includes('order_id'));
+    assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_checkout_sessions_expiry'").get());
+  } finally {
+    database.close();
+  }
 });

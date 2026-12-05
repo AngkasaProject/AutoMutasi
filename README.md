@@ -1,6 +1,8 @@
-# QRIS Gateway
+# AutoMutasi
 
-Dashboard self-hosted yang mengambil alur QRISly sebagai referensi: kelola payload QRIS, buat QRIS dinamis dan transaksi, pantau status, kelola webhook, dan terbitkan API key untuk integrasi aplikasi. Referensi QRISly sendiri mendokumentasikan pembuatan QRIS dinamis, tracking transaksi, webhook, pengelolaan QRIS, API key, serta endpoint REST. Aplikasi membentuk payload EMV QRIS dan gambar QR, tetapi bukan pemroses/konfirmator settlement.
+**Detail app · Versi 1.5.0**
+
+Dashboard self-hosted untuk mengelola payload QRIS, membuat QRIS dinamis dan transaksi, memantau status, mengelola webhook, dan menerbitkan API key untuk integrasi aplikasi. AutoMutasi membentuk payload EMV QRIS dan gambar QR, tetapi bukan pemroses/konfirmator settlement.
 
 ## Jalankan
 
@@ -191,17 +193,25 @@ X-API-Key: qpk_sandbox_...
 
 ### Hosted payment page opsional
 
-Secara default aplikasi Anda tetap menampilkan QRIS atau instruksi rekening langsung dari respons order seperti di atas; gateway tidak membuat payment page untuk mode ini. Untuk checkout terpisah, daftarkan origin aplikasi pada menu Developer → API Key, lalu tambahkan `checkout_mode: "hosted"` dan `return_url` yang berada pada origin tersebut saat membuat order. Server harus memiliki `PUBLIC_BASE_URL` yang menunjuk ke origin gateway HTTPS di Production.
+Secara default aplikasi Anda tetap menampilkan QRIS atau instruksi rekening langsung dari respons order seperti di atas. Untuk checkout hosted ala payment page, daftarkan origin aplikasi pada menu Developer → API Key, lalu kirim `checkout_mode: "hosted"` dan `return_url` yang origin-nya sudah diizinkan. Server harus memiliki `PUBLIC_BASE_URL` yang menunjuk ke origin gateway HTTPS di Production.
 
 Halaman hosted memakai template responsif yang dapat diberi nama merchant, logo PNG/JPG/WebP (maksimum 1 MB), dan warna aksen. Branding diatur per environment pada menu API Key. Nominal, status, masa berlaku, QRIS, dan instruksi rekening tetap berasal dari data order dan tidak dapat diubah lewat branding; HTML/CSS bebas tidak didukung.
 
-Respons hosted menyertakan `checkout_url`. Simpan URL ini pada record order di backend aplikasi Anda. Jika pelanggan menutup tab, tombol “Lanjutkan pembayaran” membuka URL yang sama selama order belum kedaluwarsa—jangan membuat order baru hanya karena halaman ditutup. Setelah status terkonfirmasi PAID, halaman hosted mengarahkan kembali ke `return_url` dengan query `payment_status=PAID` dan `invoice_id`. Aplikasi tetap harus mengonfirmasi status dari API atau webhook, bukan mempercayai redirect browser.
+Tanpa `checkout_mode: "hosted"`, `payment_method` yang tidak dikirim tetap berarti QRIS seperti sebelumnya. Untuk Hosted Payment, `payment_method` boleh tidak dikirim agar pelanggan memilih QRIS atau transfer setelah membuka halaman hosted. Jika metode dikirim, pilihan itu tetap dipatok agar integrasi hosted yang sudah ada tidak berubah. `account_id` dapat dipakai untuk mematok rekening transfer; jika tidak dikirim, pelanggan memilih rekening aktif yang tersedia.
+
+Respons hosted menyertakan `checkout_url`. Simpan URL ini pada record order di backend aplikasi Anda. Jika pelanggan menutup tab, buka URL yang sama selama tagihan belum kedaluwarsa—jangan membuat order baru hanya karena halaman ditutup. Setelah status terkonfirmasi PAID, halaman API-hosted mengarahkan kembali ke `return_url` dengan query `payment_status=PAID` dan `invoice_id`. Aplikasi tetap harus mengonfirmasi status dari API atau webhook, bukan mempercayai redirect browser.
 
 Jika URL hilang atau terkompromi, rotasi link dengan endpoint `POST /api/v1/orders/{invoice_id}/checkout-link`; token lama langsung dicabut. Rotasi hanya tersedia untuk order hosted yang pending dan belum kedaluwarsa. Link kedaluwarsa tidak dapat dipakai untuk membayar; buat order baru jika pelanggan ingin mencoba kembali. Token link adalah bearer secret dan tidak dapat menggantikan API Key.
 
+### PaymentLink dashboard
+
+Menu **PaymentLink** digunakan untuk menagih pelanggan melalui tautan yang dibuat dari dashboard. Masukkan nominal tetap dan, bila perlu, deskripsi; sistem membuat invoice ID secara otomatis. Pelanggan membuka link yang sama, memilih QRIS atau salah satu rekening aktif, lalu menyelesaikan satu tagihan. Nominal PaymentLink tetap persis seperti yang dibuat, termasuk saat membayar dengan QRIS (tanpa kode unik). Link berlaku mengikuti `ORDER_TTL_MINUTES`; status dapat dipantau di menu PaymentLink. Jika URL hilang, terbitkan URL baru untuk mencabut token sebelumnya. Pembatalan menutup tagihan pending.
+
+PaymentLink terpisah dari **Branding checkout**: halaman branding hanya mengatur nama, logo, dan warna checkout.
+
 ### Polling dan error
 
-Ambil status dengan `GET /api/v1/orders/{invoice_id}` menggunakan key yang sama. Respons memuat status (`PENDING`, `PAID`, atau `EXPIRED`), waktu kedaluwarsa/pelunasan, sumber pembayaran, dan snapshot rekening untuk order transfer. Status berubah menjadi `EXPIRED` saat order kedaluwarsa; order tersebut tidak dapat dikonfirmasi lunas melalui listener maupun admin. `invoice_id` unik pada setiap environment.
+Ambil status dengan `GET /api/v1/orders/{invoice_id}` menggunakan key yang sama. Hosted session yang belum dipilih tetap berstatus `PENDING`; setelah pelanggan memilih metode, endpoint mengembalikan order dan status pembayarannya. Respons memuat status (`PENDING`, `PAID`, atau `EXPIRED`), waktu kedaluwarsa/pelunasan, sumber pembayaran, dan snapshot rekening untuk order transfer. Status berubah menjadi `EXPIRED` saat order kedaluwarsa; order tersebut tidak dapat dikonfirmasi lunas melalui listener maupun admin. `invoice_id` unik pada setiap environment.
 
 Error REST berbentuk JSON `{ "error": "..." }`. HTTP 400 berarti input, metode checkout, atau `return_url` tidak valid/tidak diizinkan; 401 API Key tidak valid, 404 resource tidak ditemukan/aktif, 409 invoice/nominal bentrok atau link tidak dapat dirotasi, 413 body terlalu besar, 422 konfigurasi QRIS/rekening tidak valid, 503 QRIS atau konfigurasi `PUBLIC_BASE_URL` belum tersedia, dan 500 kegagalan server. Gunakan pesan `error` untuk diagnosis dan jangan menganggap timeout sebagai pembayaran berhasil.
 

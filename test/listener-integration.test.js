@@ -154,7 +154,7 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const meAfterChange = await (await fetch(`${baseUrl}/api/auth/me`, { headers: adminHeaders('sandbox') })).json();
   assert.equal(meAfterChange.must_change_password, false);
   const defaultBrand = await (await fetch(`${baseUrl}/api/checkout-branding`, { headers: adminHeaders('sandbox') })).json();
-  assert.equal(defaultBrand.merchant_name, 'QRIS Gateway');
+  assert.equal(defaultBrand.merchant_name, 'AutoMutasi');
   const savedBrand = await fetch(`${baseUrl}/api/checkout-branding`, {
     method: 'PUT',
     headers: adminHeaders('sandbox'),
@@ -171,7 +171,7 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const productionBrand = await (await fetch(`${baseUrl}/api/checkout-branding`, {
     headers: adminHeaders('production')
   })).json();
-  assert.equal(productionBrand.merchant_name, 'QRIS Gateway');
+  assert.equal(productionBrand.merchant_name, 'AutoMutasi');
   assert.equal(productionBrand.accent_color, '#0f172a');
   const uploadedLogo = await fetch(`${baseUrl}/api/checkout-branding/logo`, {
     method: 'POST',
@@ -703,6 +703,149 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const hostedQrisDetails = await hostedQrisPage.json();
   assert.equal(hostedQrisPage.status, 200);
   assert.match(hostedQrisDetails.qr_data_url, /^data:image\/png;base64,/);
+
+  const selectableHostedResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-HOSTED-SELECT',
+      amount: 83500,
+      checkout_mode: 'hosted',
+      return_url: `${returnOrigin}/checkout/complete`
+    })
+  });
+  assert.equal(selectableHostedResponse.status, 201);
+  const selectableHosted = await selectableHostedResponse.json();
+  assert.equal(selectableHosted.payment_method, null);
+  assert.equal(selectableHosted.amount, 83500);
+  let selectableToken = selectableHosted.checkout_url.split('/').pop();
+  const selectableRotateResponse = await fetch(
+    `${baseUrl}/api/v1/orders/${selectableHosted.invoice_id}/checkout-link`,
+    { method: 'POST', headers: apiHeaders, body: '{}' }
+  );
+  assert.equal(selectableRotateResponse.status, 200);
+  selectableToken = (await selectableRotateResponse.json()).checkout_url.split('/').pop();
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${selectableHosted.checkout_url.split('/').pop()}`)).status, 404);
+  const selectablePageResponse = await fetch(`${baseUrl}/api/public/checkout/${selectableToken}`);
+  const selectablePage = await selectablePageResponse.json();
+  assert.deepEqual(selectablePage.available_methods, ['qris', 'account']);
+  assert.equal(selectablePage.account_options[0].id, account.id);
+  const selectedTransferResponse = await fetch(`${baseUrl}/api/public/checkout/${selectableToken}/select-method`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ payment_method: 'account', account_id: account.id })
+  });
+  assert.equal(selectedTransferResponse.status, 200, `${await selectedTransferResponse.clone().text()} ${serverOutput}`);
+  const selectedTransferPage = await (await fetch(`${baseUrl}/api/public/checkout/${selectableToken}`)).json();
+  assert.equal(selectedTransferPage.payment_method, 'account');
+  assert.equal(selectedTransferPage.amount, 83500);
+  assert.equal(selectedTransferPage.account_number, '1234567890');
+  const selectableOrderStatus = await (await fetch(`${baseUrl}/api/v1/orders/INV-HOSTED-SELECT`, {
+    headers: apiHeaders
+  })).json();
+  assert.equal(selectableOrderStatus.payment_method, 'account');
+  assert.equal(selectableOrderStatus.amount, 83500);
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${selectableToken}/select-method`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ payment_method: 'qris' })
+  })).status, 409);
+
+  const selectableQrisResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-HOSTED-SELECT-QRIS',
+      amount: 81600,
+      checkout_mode: 'hosted',
+      return_url: `${returnOrigin}/checkout/complete`
+    })
+  });
+  assert.equal(selectableQrisResponse.status, 201);
+  const selectableQris = await selectableQrisResponse.json();
+  const selectableQrisToken = selectableQris.checkout_url.split('/').pop();
+  const qrisSelectionResponse = await fetch(`${baseUrl}/api/public/checkout/${selectableQrisToken}/select-method`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ payment_method: 'qris' })
+  });
+  assert.equal(qrisSelectionResponse.status, 200);
+  const selectedQrisCheckout = await (await fetch(`${baseUrl}/api/public/checkout/${selectableQrisToken}`)).json();
+  assert.equal(selectedQrisCheckout.payment_method, 'qris');
+  assert.ok(selectedQrisCheckout.amount > 81600);
+
+  const paymentLinkResponse = await fetch(`${baseUrl}/api/payment-links`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ amount: 64731, description: 'Pesanan khusus' })
+  });
+  assert.equal(paymentLinkResponse.status, 201);
+  const paymentLink = await paymentLinkResponse.json();
+  assert.match(paymentLink.invoice_id, /^PL-/);
+  assert.equal(paymentLink.amount, 64731);
+  assert.equal(paymentLink.description, 'Pesanan khusus');
+  const originalPaymentLinkToken = paymentLink.checkout_url.split('/').pop();
+  const rotatedPaymentLinkResponse = await fetch(`${baseUrl}/api/payment-links/${paymentLink.id}/rotate`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: '{}'
+  });
+  assert.equal(rotatedPaymentLinkResponse.status, 200);
+  const rotatedPaymentLink = await rotatedPaymentLinkResponse.json();
+  const paymentLinkToken = rotatedPaymentLink.checkout_url.split('/').pop();
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${originalPaymentLinkToken}`)).status, 404);
+  const paymentLinkPage = await (await fetch(`${baseUrl}/api/public/checkout/${paymentLinkToken}`)).json();
+  assert.deepEqual(paymentLinkPage.available_methods, ['qris', 'account']);
+  assert.equal(paymentLinkPage.amount, 64731);
+  const paymentLinkSelection = await fetch(`${baseUrl}/api/public/checkout/${paymentLinkToken}/select-method`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ payment_method: 'qris' })
+  });
+  assert.equal(paymentLinkSelection.status, 200);
+  const paymentLinkCheckout = await (await fetch(`${baseUrl}/api/public/checkout/${paymentLinkToken}`)).json();
+  assert.equal(paymentLinkCheckout.payment_method, 'qris');
+  assert.equal(paymentLinkCheckout.amount, 64731);
+  assert.match(paymentLinkCheckout.qr_data_url, /^data:image\/png;base64,/);
+  const paymentLinkStatus = await (await fetch(`${baseUrl}/api/v1/orders/${paymentLink.invoice_id}`, {
+    headers: apiHeaders
+  })).json();
+  assert.equal(paymentLinkStatus.unique_code, 0);
+  assert.equal(paymentLinkStatus.amount, 64731);
+
+  const paymentLinkList = await (await fetch(`${baseUrl}/api/payment-links`, {
+    headers: adminHeaders('sandbox')
+  })).json();
+  assert.equal(paymentLinkList.data.find(item => item.id === paymentLink.id).status, 'PENDING');
+  const revokePaymentLink = await fetch(`${baseUrl}/api/payment-links/${paymentLink.id}/revoke`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: '{}'
+  });
+  assert.equal(revokePaymentLink.status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${paymentLinkToken}`)).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/v1/orders/${paymentLink.invoice_id}`, {
+    headers: apiHeaders
+  }).then(response => response.json())).status, 'EXPIRED');
+
+  const expiringPaymentLinkResponse = await fetch(`${baseUrl}/api/payment-links`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ amount: 57319 })
+  });
+  const expiringPaymentLink = await expiringPaymentLinkResponse.json();
+  const expiringPaymentToken = expiringPaymentLink.checkout_url.split('/').pop();
+  const expiringSessionDb = new Database(path.join(tempDir, 'gateway.sqlite'));
+  expiringSessionDb.prepare('UPDATE checkout_sessions SET expires_at=? WHERE id=?')
+    .run(new Date(Date.now() - 1000).toISOString(), expiringPaymentLink.id);
+  expiringSessionDb.close();
+  const expiredSessionResponse = await fetch(`${baseUrl}/api/public/checkout/${expiringPaymentToken}`);
+  assert.equal((await expiredSessionResponse.json()).status, 'EXPIRED');
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${expiringPaymentToken}/select-method`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ payment_method: 'qris' })
+  })).status, 409);
 
   const expiredHostedOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
     method: 'POST',

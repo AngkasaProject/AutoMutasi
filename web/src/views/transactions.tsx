@@ -43,6 +43,7 @@ export function TransactionsView() {
   const [amount, setAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('qris')
   const [checkoutMode, setCheckoutMode] = useState<'embedded' | 'hosted'>('embedded')
+  const [customerSelectsMethod, setCustomerSelectsMethod] = useState(true)
   const [returnUrl, setReturnUrl] = useState('')
   const [uniqueCodeMode, setUniqueCodeMode] = useState<'auto' | 'custom'>('auto')
   const [customCode, setCustomCode] = useState('')
@@ -80,21 +81,23 @@ export function TransactionsView() {
     setLoading(true)
     try {
       const body: Record<string, unknown> = {
-        payment_method: paymentMethod,
         checkout_mode: checkoutMode,
         invoice_id: invoiceId,
         amount: Number(amount)
       }
+      if (checkoutMode !== 'hosted' || !customerSelectsMethod) body.payment_method = paymentMethod
       if (checkoutMode === 'hosted') body.return_url = returnUrl
-      if (paymentMethod === 'account') {
+      if ((checkoutMode !== 'hosted' || !customerSelectsMethod) && paymentMethod === 'account') {
         body.account_id = selectedAccount
-      } else {
+      } else if (checkoutMode !== 'hosted' || !customerSelectsMethod) {
         if (uniqueCodeMode === 'custom') body.unique_code = Number(customCode)
         if (selectedProfile) body.qris_id = selectedProfile
       }
       const result = await api.createOrder(body)
       setOrder(result)
-      toast.success(paymentMethod === 'account' ? 'Instruksi transfer berhasil dibuat.' : 'QRIS dinamis berhasil dibuat.')
+      toast.success(checkoutMode === 'hosted' && customerSelectsMethod
+        ? 'Hosted checkout siap dibagikan.'
+        : paymentMethod === 'account' ? 'Instruksi transfer berhasil dibuat.' : 'QRIS dinamis berhasil dibuat.')
       refresh()
     } catch (error) {
       toast.error(`Transaksi gagal dibuat: ${(error as Error).message}`)
@@ -169,41 +172,54 @@ export function TransactionsView() {
   }
 
   const isAccountOrder = order?.payment_method === 'account'
+  const isMethodUndecided = order?.payment_method === null
 
   return (
     <div className="flex flex-col gap-4 py-4 md:py-6 px-4 lg:px-6">
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>{paymentMethod === 'account' ? 'Buat transaksi rekening' : 'Buat QRIS dinamis'}</CardTitle>
+            <CardTitle>
+              {checkoutMode === 'hosted' && customerSelectsMethod
+                ? 'Buat Hosted Payment'
+                : paymentMethod === 'account' ? 'Buat transaksi rekening' : 'Buat QRIS dinamis'}
+            </CardTitle>
             <CardDescription>
-              {paymentMethod === 'account'
-                ? 'Buat instruksi transfer ke rekening aktif. Listener akan mencocokkan mutasi masuk.'
-                : 'Nominal dasar ditambah kode unik 1–999 secara acak. Pilih kode custom bila perlu.'}
+              {checkoutMode === 'hosted' && customerSelectsMethod
+                ? 'Buat sesi checkout agar pelanggan memilih QRIS atau rekening setelah membuka halaman hosted.'
+                : paymentMethod === 'account'
+                  ? 'Buat instruksi transfer ke rekening aktif. Listener akan mencocokkan mutasi masuk.'
+                  : 'Nominal dasar ditambah kode unik 1–999 secara acak. Pilih kode custom bila perlu.'}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <Label>Metode pembayaran</Label>
-                <Select
-                  value={paymentMethod}
-                  onValueChange={value => setPaymentMethod(value === 'account' ? 'account' : 'qris')}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="qris">QRIS</SelectItem>
-                    <SelectItem value="account">Rekening</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              {checkoutMode !== 'hosted' || !customerSelectsMethod ? (
+                <div className="space-y-2">
+                  <Label>Metode pembayaran</Label>
+                  <Select
+                    value={paymentMethod}
+                    onValueChange={value => setPaymentMethod(value === 'account' ? 'account' : 'qris')}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="qris">QRIS</SelectItem>
+                      <SelectItem value="account">Rekening</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
               <div className="space-y-2">
                 <Label>Halaman pembayaran</Label>
                 <Select
                   value={checkoutMode}
-                  onValueChange={value => setCheckoutMode(value === 'hosted' ? 'hosted' : 'embedded')}
+                  onValueChange={value => {
+                    const mode = value === 'hosted' ? 'hosted' : 'embedded'
+                    setCheckoutMode(mode)
+                    if (mode === 'hosted') setCustomerSelectsMethod(true)
+                  }}
                 >
                   <SelectTrigger className="w-full">
                     <SelectValue />
@@ -214,6 +230,21 @@ export function TransactionsView() {
                   </SelectContent>
                 </Select>
               </div>
+              {checkoutMode === 'hosted' ? (
+                <div className="space-y-2">
+                  <Label>Metode di checkout hosted</Label>
+                  <Select
+                    value={customerSelectsMethod ? 'customer' : 'fixed'}
+                    onValueChange={value => setCustomerSelectsMethod(value === 'customer')}
+                  >
+                    <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="customer">Pelanggan memilih QRIS atau rekening</SelectItem>
+                      <SelectItem value="fixed">Tetapkan metode sekarang</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
               {checkoutMode === 'hosted' ? (
                 <div className="space-y-2">
                   <Label htmlFor="checkoutReturnUrl">URL kembali setelah lunas</Label>
@@ -238,7 +269,7 @@ export function TransactionsView() {
                   ) : null}
                 </div>
               ) : null}
-              {paymentMethod === 'account' ? (
+              {(checkoutMode !== 'hosted' || !customerSelectsMethod) && paymentMethod === 'account' ? (
                 <div className="space-y-2">
                   <Label>Rekening tujuan</Label>
                   <Select value={selectedAccount} onValueChange={setSelectedAccount}>
@@ -259,7 +290,7 @@ export function TransactionsView() {
                     </p>
                   ) : null}
                 </div>
-              ) : activeProfiles.length > 1 ? (
+              ) : (checkoutMode !== 'hosted' || !customerSelectsMethod) && activeProfiles.length > 1 ? (
                 <div className="space-y-2">
                   <Label>Profil QRIS aktif</Label>
                   <Select value={selectedProfile} onValueChange={setSelectedProfile}>
@@ -275,7 +306,7 @@ export function TransactionsView() {
                     </SelectContent>
                   </Select>
                 </div>
-              ) : activeProfiles.length === 1 ? (
+              ) : (checkoutMode !== 'hosted' || !customerSelectsMethod) && activeProfiles.length === 1 ? (
                 <input type="hidden" value={activeProfiles[0].qris_id} />
               ) : null}
               <div className="space-y-2">
@@ -301,7 +332,7 @@ export function TransactionsView() {
                   required
                 />
               </div>
-              {paymentMethod === 'qris' ? (
+              {(checkoutMode !== 'hosted' || !customerSelectsMethod) && paymentMethod === 'qris' ? (
                 <div className="space-y-2">
                   <Label>Kode unik</Label>
                   <Select value={uniqueCodeMode} onValueChange={value => setUniqueCodeMode(value === 'custom' ? 'custom' : 'auto')}>
@@ -327,10 +358,13 @@ export function TransactionsView() {
               ) : null}
               <Button
                 type="submit"
-                disabled={loading || (paymentMethod === 'account' && !activeAccounts.length)}
+                disabled={loading || ((checkoutMode !== 'hosted' || !customerSelectsMethod)
+                  && paymentMethod === 'account' && !activeAccounts.length)}
               >
                 {loading ? <IconLoader2 className="size-4 animate-spin" /> : null}
-                {checkoutMode === 'hosted'
+                {checkoutMode === 'hosted' && customerSelectsMethod
+                  ? 'Buat Hosted Payment'
+                  : checkoutMode === 'hosted'
                   ? 'Buat hosted checkout'
                   : paymentMethod === 'account' ? 'Buat transaksi' : 'Buat QRIS'}
               </Button>
@@ -341,11 +375,17 @@ export function TransactionsView() {
         {order ? (
           <Card>
             <CardHeader>
-              <CardTitle>{isAccountOrder ? 'Instruksi transfer' : 'Detail pembayaran QRIS'}</CardTitle>
+              <CardTitle>
+                {isMethodUndecided ? 'Hosted checkout siap' : isAccountOrder ? 'Instruksi transfer' : 'Detail pembayaran QRIS'}
+              </CardTitle>
               <CardDescription>{order.invoice_id}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {isAccountOrder ? (
+              {isMethodUndecided ? (
+                <p className="text-muted-foreground rounded-lg border p-4 text-sm">
+                  Pelanggan memilih QRIS atau rekening setelah membuka halaman hosted.
+                </p>
+              ) : isAccountOrder ? (
                 <div className="bg-muted/30 flex items-start gap-3 rounded-lg border p-4">
                   <IconBuildingBank className="text-primary mt-0.5 size-5" />
                   <div className="min-w-0 space-y-1 text-sm">
@@ -382,7 +422,7 @@ export function TransactionsView() {
                 </div>
               ) : null}
               <div className="grid grid-cols-2 gap-3 text-sm">
-                {!isAccountOrder ? (
+                {order.payment_method === 'qris' ? (
                   <>
                     <div>
                       <p className="text-muted-foreground text-xs">Nama QR</p>
@@ -398,7 +438,7 @@ export function TransactionsView() {
                   <p className="text-muted-foreground text-xs">{isAccountOrder ? 'Nominal transfer' : 'Nominal dasar'}</p>
                   <p className="font-medium">{money(order.base_amount)}</p>
                 </div>
-                {!isAccountOrder ? (
+                {order.payment_method === 'qris' ? (
                   <div>
                     <p className="text-muted-foreground text-xs">Kode unik</p>
                     <p className="font-medium">+{order.unique_code}</p>
@@ -419,7 +459,7 @@ export function TransactionsView() {
                   <p className="text-xs">{formatDate(order.expires_at)}</p>
                 </div>
               </div>
-              {!isAccountOrder ? (
+              {order.payment_method === 'qris' ? (
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={copyImage} disabled={!order.qr_data_url}>
                     <IconCopy className="size-4" /> Salin gambar
@@ -432,11 +472,11 @@ export function TransactionsView() {
                     </Button>
                   ) : null}
                 </div>
-              ) : (
+              ) : isAccountOrder ? (
                 <p className="text-muted-foreground text-xs">
                   Pastikan transfer dilakukan ke rekening dan nominal yang tertera.
                 </p>
-              )}
+              ) : null}
             </CardContent>
           </Card>
         ) : null}
@@ -470,7 +510,9 @@ export function TransactionsView() {
                   (ordersQuery.data?.data ?? []).map(item => (
                     <tr key={item.invoice_id} className="border-b last:border-0">
                       <td className="p-2 font-medium">{item.invoice_id}</td>
-                      <td className="p-2">{item.payment_method === 'account' ? 'Rekening' : 'QRIS'}</td>
+                      <td className="p-2">
+                        {item.payment_method === 'account' ? 'Rekening' : item.payment_method === 'qris' ? 'QRIS' : 'Pilihan pelanggan'}
+                      </td>
                       <td className="p-2">{money(item.amount)}</td>
                       <td className="p-2">
                         {item.status === 'PENDING' ? (

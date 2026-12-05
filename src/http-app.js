@@ -13,6 +13,7 @@ function createHttpApp() {
   app.route('/api/dashboard', require('./routes/dashboard'));
   app.route('/api/qris-profiles', require('./routes/qris-profiles'));
   app.route('/api/checkout-branding', require('./routes/checkout-branding'));
+  app.route('/api', require('./routes/payment-links'));
   app.route('/api/webhooks', require('./routes/webhooks'));
   app.route('/api/keys', require('./routes/keys'));
   app.route('/api/accounts', require('./routes/accounts'));

@@ -27,7 +27,7 @@ export interface Order {
   amount: number
   base_amount?: number
   unique_code?: number
-  payment_method: PaymentMethod
+  payment_method: PaymentMethod | null
   account_id: string | null
   account_name: string | null
   account_bank: string | null
@@ -94,7 +94,16 @@ export interface CheckoutBranding {
 export interface PublicCheckout {
   invoice_id: string
   amount: number
-  payment_method: PaymentMethod
+  payment_method: PaymentMethod | null
+  description?: string | null
+  fixed_amount?: boolean
+  available_methods?: PaymentMethod[]
+  account_options?: Array<{
+    id: string
+    name: string
+    bank: string | null
+    account_number_masked: string | null
+  }>
   status: 'PENDING' | 'PAID' | 'EXPIRED'
   expires_at: string
   created_at: string
@@ -162,7 +171,7 @@ export interface CreatedOrder {
   amount: number
   base_amount: number
   unique_code: number
-  payment_method: PaymentMethod
+  payment_method: PaymentMethod | null
   account_id: string | null
   account_name: string | null
   account_bank: string | null
@@ -178,6 +187,16 @@ export interface CreatedOrder {
   qr_data_url: string | null
   checkout_mode?: CheckoutMode
   checkout_url?: string
+}
+
+export interface PaymentLink {
+  id: string
+  invoice_id: string
+  amount: number
+  description: string | null
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'REVOKED'
+  expires_at: string
+  created_at: string
 }
 
 export interface OrderDetails extends Order {
@@ -215,11 +234,12 @@ export interface ListenerInfo {
   keys: ListenerKey[]
 }
 
-async function publicRequest<T>(url: string): Promise<T> {
+async function publicRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
+    ...options,
     cache: 'no-store',
     credentials: 'omit',
-    headers: { accept: 'application/json' }
+    headers: { accept: 'application/json', ...(options.headers as Record<string, string> | undefined) }
   })
   const data = await response.json()
   if (!response.ok) throw Object.assign(Error(data.error || `HTTP ${response.status}`), { status: response.status })
@@ -271,6 +291,22 @@ export const api = {
   stats: () => request<Stats>('/api/stats'),
   daily: (days = 14) => request<{ environment: Environment; days: number; data: DailyPoint[] }>(`/api/daily?days=${days}`),
   orders: (limit = 50) => request<Paged<Order>>(`/api/orders?limit=${limit}`),
+  paymentLinks: () => request<{ data: PaymentLink[] }>('/api/payment-links'),
+  createPaymentLink: (amount: number, description: string) =>
+    request<PaymentLink & { checkout_url: string }>('/api/payment-links', {
+      method: 'POST',
+      body: JSON.stringify({ amount, description })
+    }),
+  rotatePaymentLink: (id: string) =>
+    request<{ invoice_id: string; checkout_url: string; expires_at: string }>(
+      `/api/payment-links/${encodeURIComponent(id)}/rotate`,
+      { method: 'POST', body: '{}' }
+    ),
+  revokePaymentLink: (id: string) =>
+    request<{ ok: boolean; invoice_id: string; status: string }>(
+      `/api/payment-links/${encodeURIComponent(id)}/revoke`,
+      { method: 'POST', body: '{}' }
+    ),
   mutations: (limit = 50, accountId?: string) =>
     request<Paged<Mutation>>(`/api/mutations?limit=${limit}${accountId ? `&account_id=${encodeURIComponent(accountId)}` : ''}`),
   deliveries: (limit = 50) => request<Paged<Delivery>>(`/api/deliveries?limit=${limit}`),
@@ -369,5 +405,14 @@ export const api = {
   publicCheckout: (token: string) =>
     publicRequest<PublicCheckout>(`/api/public/checkout/${encodeURIComponent(token)}`),
   publicCheckoutStatus: (token: string) =>
-    publicRequest<PublicCheckoutStatus>(`/api/public/checkout/${encodeURIComponent(token)}/status`)
+    publicRequest<PublicCheckoutStatus>(`/api/public/checkout/${encodeURIComponent(token)}/status`),
+  selectCheckoutMethod: (token: string, payment_method: PaymentMethod, account_id?: string) =>
+    publicRequest<{ ok: boolean; invoice_id: string; payment_method: PaymentMethod }>(
+      `/api/public/checkout/${encodeURIComponent(token)}/select-method`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ payment_method, ...(account_id ? { account_id } : {}) })
+      }
+    )
 }

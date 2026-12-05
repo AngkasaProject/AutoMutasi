@@ -33,7 +33,8 @@ const pageTitles: Record<string, string> = {
   '/dashboard/transactions': 'Transaksi',
   '/dashboard/mutations': 'Mutasi masuk',
   '/dashboard/accounts': 'Rekening',
-  '/dashboard/payment-page': 'Payment Page',
+  '/dashboard/payment-page': 'Branding checkout',
+  '/dashboard/payment-links': 'PaymentLink',
   '/dashboard/webhooks': 'Webhook',
   '/dashboard/api-keys': 'API Key',
   '/dashboard/api-docs': 'API Docs'
@@ -65,7 +66,7 @@ export function SiteHeader({
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem className="hidden md:block">
-              <BreadcrumbLink href="/">QRIS Gateway</BreadcrumbLink>
+              <BreadcrumbLink href="/">AutoMutasi</BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator className="hidden md:block" />
             <BreadcrumbItem>

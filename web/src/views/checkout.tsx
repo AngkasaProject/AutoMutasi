@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconBuildingBank, IconCheck, IconCopy, IconLoader2 } from '@tabler/icons-react'
+import { IconBuildingBank, IconCheck, IconCopy, IconLoader2, IconQrcode } from '@tabler/icons-react'
 
 import { api, type PublicCheckout } from '@/lib/api'
 import { Badge } from '@/components/ui/badge'
@@ -40,6 +40,7 @@ export function CheckoutView({ token }: { token: string }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [copyError, setCopyError] = useState('')
+  const [selectingMethod, setSelectingMethod] = useState('')
   const redirectStarted = useRef(false)
 
   useEffect(() => {
@@ -104,6 +105,19 @@ export function CheckoutView({ token }: { token: string }) {
     }
   }
 
+  const selectMethod = async (method: 'qris' | 'account', accountId?: string) => {
+    setSelectingMethod(accountId || method)
+    setError('')
+    try {
+      await api.selectCheckoutMethod(token, method, accountId)
+      setCheckout(await api.publicCheckout(token))
+    } catch (reason) {
+      setError(`Metode pembayaran gagal dipilih: ${(reason as Error).message}`)
+    } finally {
+      setSelectingMethod('')
+    }
+  }
+
   if (loading) {
     return (
       <main className="bg-muted/30 flex min-h-svh items-center justify-center p-4">
@@ -130,7 +144,9 @@ export function CheckoutView({ token }: { token: string }) {
   const expired = checkout.status === 'EXPIRED'
   const paid = checkout.status === 'PAID'
   const brand = checkout.brand
-  const paymentMethodLabel = checkout.payment_method === 'qris' ? 'QRIS' : 'Transfer rekening'
+  const paymentMethodLabel = checkout.payment_method === 'qris'
+    ? 'QRIS'
+    : checkout.payment_method === 'account' ? 'Transfer rekening' : 'Pilih saat checkout'
 
   return (
     <main className="bg-muted/30 flex min-h-svh items-center justify-center p-4 sm:p-6">
@@ -149,13 +165,24 @@ export function CheckoutView({ token }: { token: string }) {
             <h2 className="text-lg font-semibold">Ringkasan pembayaran</h2>
             <dl className="space-y-3 text-sm">
               <div><dt className="text-muted-foreground">Invoice</dt><dd className="break-all font-medium">{checkout.invoice_id}</dd></div>
+              {checkout.description ? <div><dt className="text-muted-foreground">Keterangan</dt><dd>{checkout.description}</dd></div> : null}
               <div><dt className="text-muted-foreground">Metode pembayaran</dt><dd className="font-medium">{paymentMethodLabel}</dd></div>
               <div><dt className="text-muted-foreground">Dibuat</dt><dd>{formatDate(checkout.created_at)}</dd></div>
               <div><dt className="text-muted-foreground">Batas pembayaran</dt><dd>{formatDate(checkout.expires_at)}</dd></div>
               <div className="flex items-center justify-between gap-3 border-t pt-3" style={{ borderColor: `${brand.accent_color}35` }}>
-                <dt className="font-medium">Total</dt><dd className="text-lg font-semibold">{money(checkout.amount)}</dd>
+                <dt className="font-medium">
+                  {!checkout.payment_method
+                    ? checkout.fixed_amount ? 'Nominal tetap' : 'Nominal dasar'
+                    : 'Total'}
+                </dt>
+                <dd className="text-lg font-semibold">{money(checkout.amount)}</dd>
               </div>
             </dl>
+            {!checkout.payment_method && !checkout.fixed_amount && checkout.status === 'PENDING' ? (
+              <p className="text-muted-foreground text-xs">
+                Jika memilih QRIS, kode unik 1–999 akan ditambahkan ke total pembayaran.
+              </p>
+            ) : null}
             <Badge
               variant={paid ? 'default' : expired ? 'destructive' : 'outline'}
               style={!paid && !expired ? { borderColor: brand.accent_color, color: readableAccentColor(brand.accent_color) } : undefined}
@@ -168,9 +195,65 @@ export function CheckoutView({ token }: { token: string }) {
         <section className="space-y-5 p-5 sm:p-8">
           {error ? <p role="status" className="text-destructive text-sm">{error}</p> : null}
           <div>
-            <h2 className="text-lg font-semibold">{checkout.payment_method === 'qris' ? 'Instruksi pembayaran QRIS' : 'Instruksi transfer rekening'}</h2>
+            <h2 className="text-lg font-semibold">
+              {!checkout.payment_method
+                ? 'Pilih metode pembayaran'
+                : checkout.payment_method === 'qris' ? 'Instruksi pembayaran QRIS' : 'Instruksi transfer rekening'}
+            </h2>
             <p className="text-muted-foreground mt-1 text-sm">Pastikan nominal dan informasi penerima sudah benar sebelum membayar.</p>
           </div>
+
+          {checkout.status === 'PENDING' && !checkout.payment_method ? (
+            <div className="space-y-3">
+              {checkout.available_methods?.includes('qris') ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-auto w-full justify-start gap-3 p-4 text-left"
+                  onClick={() => selectMethod('qris')}
+                  disabled={Boolean(selectingMethod)}
+                >
+                  {selectingMethod === 'qris'
+                    ? <IconLoader2 className="size-5 animate-spin" />
+                    : <IconQrcode className="size-5" />}
+                  <span>
+                    <span className="block font-medium">QRIS</span>
+                    <span className="text-muted-foreground block text-xs">Bayar dengan aplikasi pembayaran yang mendukung QRIS.</span>
+                  </span>
+                </Button>
+              ) : null}
+              {checkout.available_methods?.includes('account') ? (
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">Transfer ke rekening</p>
+                  {(checkout.account_options ?? []).map(account => (
+                    <Button
+                      key={account.id}
+                      type="button"
+                      variant="outline"
+                      className="h-auto w-full justify-start gap-3 p-4 text-left"
+                      onClick={() => selectMethod('account', account.id)}
+                      disabled={Boolean(selectingMethod)}
+                    >
+                      {selectingMethod === account.id
+                        ? <IconLoader2 className="size-5 animate-spin" />
+                        : <IconBuildingBank className="size-5" />}
+                      <span>
+                        <span className="block font-medium">{account.name}</span>
+                        <span className="text-muted-foreground block text-xs">
+                          {[account.bank, account.account_number_masked].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+              {!checkout.available_methods?.length ? (
+                <p role="alert" className="text-destructive rounded-lg border p-4 text-sm">
+                  Tidak ada metode pembayaran aktif untuk tagihan ini. Hubungi merchant.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           {checkout.status === 'PENDING' && checkout.payment_method === 'qris' && checkout.qr_data_url ? (
             <div className="space-y-2 text-center">

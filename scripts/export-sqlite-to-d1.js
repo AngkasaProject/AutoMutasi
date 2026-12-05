@@ -19,6 +19,7 @@ const TABLES = [
   'payment_status_audits',
   'checkout_return_origins',
   'checkout_links',
+  'checkout_sessions',
   'checkout_brand_profiles'
 ];
 

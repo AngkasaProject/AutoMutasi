@@ -7,6 +7,7 @@ import {
   IconQrcode,
   IconWebhook
 } from '@tabler/icons-react'
+import { IconLink } from '@tabler/icons-react'
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -19,7 +20,8 @@ import { useQuery } from '@/hooks/use-query'
 const quickLinks = [
   { label: 'Rekening', path: '/dashboard/accounts', icon: <IconBuildingBank /> },
   { label: 'QRIS merchant', path: '/dashboard/qris', icon: <IconQrcode /> },
-  { label: 'Payment Page', path: '/dashboard/payment-page', icon: <IconPalette /> },
+  { label: 'PaymentLink', path: '/dashboard/payment-links', icon: <IconLink /> },
+  { label: 'Branding checkout', path: '/dashboard/payment-page', icon: <IconPalette /> },
   { label: 'API Key', path: '/dashboard/api-keys', icon: <IconKey /> },
   { label: 'Webhook', path: '/dashboard/webhooks', icon: <IconWebhook /> },
   { label: 'Dokumentasi API', path: '/dashboard/api-docs', icon: <IconCode /> }

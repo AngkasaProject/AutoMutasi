@@ -44,7 +44,10 @@ async function requireApiKey(req, res, next) {
 }
 
 function requireApiPaymentMethod(req, res, next) {
-  const paymentMethod = req.body?.payment_method ?? 'qris';
+  const checkoutMode = req.body?.checkout_mode ?? 'embedded';
+  const hasPaymentMethod = Object.prototype.hasOwnProperty.call(req.body || {}, 'payment_method');
+  if (checkoutMode === 'hosted' && !hasPaymentMethod) return next();
+  const paymentMethod = hasPaymentMethod ? req.body.payment_method : 'qris';
   if (!['qris', 'account'].includes(paymentMethod)) {
     return res.status(400).json({ error: 'payment_method harus qris atau account' });
   }

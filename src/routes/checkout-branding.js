@@ -4,7 +4,7 @@ const { admin, now } = require('../middleware');
 const { decodeImageData, getFileStorage, makeImageKey } = require('../lib/file-storage');
 
 const router = createRouter();
-const DEFAULT_BRAND = { merchant_name: 'QRIS Gateway', accent_color: '#0f172a', logo_key: null };
+const DEFAULT_BRAND = { merchant_name: 'AutoMutasi', accent_color: '#0f172a', logo_key: null };
 const MAX_LOGO_BYTES = 1024 * 1024;
 
 async function readBrand(environment) {

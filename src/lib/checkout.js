@@ -99,6 +99,30 @@ function prepareCheckoutLink(orderId, environment, expiresAt, timestamp = now())
   };
 }
 
+function prepareCheckoutSession(session) {
+  const baseUrl = getPublicBaseUrl(session.environment);
+  const token = crypto.randomBytes(32).toString('hex');
+  return {
+    token,
+    url: `${baseUrl}/#/pay/${token}`,
+    statement: {
+      sql: `INSERT INTO checkout_sessions
+        (id,invoice_id,amount,description,environment,source,status,token_hash,expires_at,created_at,
+         return_url,account_id,qris_id)
+        SELECT ?,?,?,?,?,?,'PENDING',?,?,?,?,?,?
+        WHERE NOT EXISTS (
+          SELECT 1 FROM orders WHERE environment=? AND invoice_id=?
+        )`,
+      values: [
+        session.id || crypto.randomUUID(), session.invoice_id, session.amount, session.description || null,
+        session.environment, session.source, hash(token), session.expires_at, session.created_at || now(),
+        session.return_url || null, session.account_id || null, session.qris_id || null,
+        session.environment, session.invoice_id
+      ]
+    }
+  };
+}
+
 async function createCheckoutLink(orderId, environment, expiresAt) {
   const timestamp = now();
   const link = prepareCheckoutLink(orderId, environment, expiresAt, timestamp);
@@ -127,6 +151,7 @@ module.exports = {
   validateReturnOrigin,
   getPublicBaseUrl,
   prepareCheckoutLink,
+  prepareCheckoutSession,
   createCheckoutLink,
   rotateCheckoutLink
 };

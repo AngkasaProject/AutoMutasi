@@ -1,8 +1,8 @@
 {
-  "name": "qris-gateway-listener",
-  "version": "1.0.0",
+  "name": "automutasi",
+  "version": "1.5.0",
   "private": true,
-  "description": "Self-hosted QRIS static-to-dynamic payment gateway with Android notification listener",
+  "description": "AutoMutasi detail app untuk operasional pembayaran QRIS dan transfer",
   "main": "src/server.js",
   "scripts": {
     "test": "node --test",

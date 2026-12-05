@@ -15,6 +15,7 @@ import { ApiKeysView } from '@/views/api-keys'
 import { ApiDocsView } from '@/views/api-docs'
 import { AccountsView } from '@/views/accounts'
 import { PaymentPageView } from '@/views/payment-page'
+import { PaymentLinksView } from '@/views/payment-links'
 import { CheckoutView } from '@/views/checkout'
 import { LandingView } from '@/views/landing'
 import { api } from '@/lib/api'
@@ -41,6 +42,7 @@ function DashboardRoutes({
             <Route path="/dashboard/mutations" element={<MutationsView />} />
             <Route path="/dashboard/accounts" element={<AccountsView />} />
             <Route path="/dashboard/payment-page" element={<PaymentPageView />} />
+            <Route path="/dashboard/payment-links" element={<PaymentLinksView />} />
             <Route path="/dashboard/webhooks" element={<WebhooksView />} />
             <Route path="/dashboard/api-keys" element={<ApiKeysView />} />
             <Route path="/dashboard/documents" element={<Navigate to="/dashboard/api-docs" replace />} />
@@ -151,7 +153,10 @@ function AppRoutes() {
     return (
       <div className="bg-background min-h-svh">
         <header className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-8">
-          <a href="/#/" className="font-semibold">QRIS Gateway</a>
+          <a href="/#/" className="flex items-center gap-2 font-black tracking-tight">
+            <img src="/automutasi-icon.png" alt="" className="size-8 rounded-lg bg-white object-contain p-0.5" />
+            AutoMutasi
+          </a>
           <a href="/#/login" className="text-primary text-sm font-medium">Masuk dashboard</a>
         </header>
         <ApiDocsView />

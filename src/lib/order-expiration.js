@@ -8,6 +8,10 @@ async function expirePendingOrders(timestamp = now()) {
       values: [timestamp]
     },
     {
+      sql: "UPDATE checkout_sessions SET status='EXPIRED' WHERE status='PENDING' AND expires_at<=?",
+      values: [timestamp]
+    },
+    {
       sql: `DELETE FROM amount_reservations WHERE order_id IN (
         SELECT id FROM orders WHERE status='EXPIRED'
       ) OR expires_at<=?`,

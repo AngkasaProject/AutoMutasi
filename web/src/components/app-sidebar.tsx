@@ -7,7 +7,8 @@ import {
   IconKey,
   IconCode,
   IconBuildingBank,
-  IconPalette
+  IconPalette,
+  IconLink
 } from '@tabler/icons-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
@@ -48,7 +49,8 @@ const groups: { label: string; items: NavItem[] }[] = [
       { id: 'accounts', label: 'Rekening', path: '/dashboard/accounts', icon: <IconBuildingBank /> },
       { id: 'transactions', label: 'Transaksi', path: '/dashboard/transactions', icon: <IconReceipt2 /> },
       { id: 'mutations', label: 'Mutasi masuk', path: '/dashboard/mutations', icon: <IconArrowsUpDown /> },
-      { id: 'payment-page', label: 'Payment Page', path: '/dashboard/payment-page', icon: <IconPalette /> }
+      { id: 'payment-links', label: 'PaymentLink', path: '/dashboard/payment-links', icon: <IconLink /> },
+      { id: 'payment-page', label: 'Branding checkout', path: '/dashboard/payment-page', icon: <IconPalette /> }
     ]
   },
   {
@@ -71,13 +73,15 @@ export function AppSidebar({ username, onLogout }: { username: string; onLogout:
     <Sidebar>
       <SidebarHeader>
         <div className="flex items-center gap-2">
-          <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
-            Q
-          </div>
+          <img
+            src="/automutasi-icon.png"
+            alt=""
+            className="size-8 rounded-lg bg-white object-contain p-0.5"
+          />
           {expanded ? (
             <div className="flex flex-col">
-              <span className="text-sm font-semibold leading-none">QRIS Gateway</span>
-              <span className="text-muted-foreground text-[10px]">Ruang operasional</span>
+              <span className="text-sm font-black leading-none tracking-tight">AutoMutasi</span>
+              <span className="text-muted-foreground text-[10px]">Detail · v1.5.0</span>
             </div>
           ) : null}
         </div>

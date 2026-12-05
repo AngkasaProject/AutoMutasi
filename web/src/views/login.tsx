@@ -44,10 +44,12 @@ export function LoginView({
     <div className="bg-muted/40 flex min-h-svh items-center justify-center p-4">
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center">
-          <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground text-lg font-bold">
-            Q
-          </div>
-          <h1 className="text-xl font-semibold">Selamat datang kembali.</h1>
+          <img
+            src="/automutasi-icon.png"
+            alt=""
+            className="mx-auto mb-3 size-12 rounded-xl bg-white object-contain p-0.5 shadow-sm"
+          />
+          <h1 className="text-xl font-black tracking-tight">Selamat datang kembali.</h1>
           <p className="text-muted-foreground mt-1 text-sm">
             Masuk untuk mengelola QRIS, transaksi, dan integrasi pembayaran Anda.
           </p>
