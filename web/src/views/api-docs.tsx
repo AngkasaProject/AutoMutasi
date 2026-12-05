@@ -1,56 +1,473 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { useState, type ReactNode } from 'react'
+import { IconChevronDown } from '@tabler/icons-react'
 
-const entries = [
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { getEnvironment } from '@/lib/api'
+
+const navigation = [
   {
-    title: 'Buat order',
-    method: 'POST /api/v1/orders',
-    headers: 'X-API-Key',
-    body: '{"invoice_id":"INV-1001","amount":50000,"qris_id":"4821"}',
-    note: 'amount adalah nominal dasar. Kode unik acak 1–999 ditambahkan secara default; kirim unique_code bernilai integer 1–999 untuk memilih kode sendiri. amount harus integer positif atau string digit murni; format ambigu seperti "50.000" ditolak. Respons berisi base_amount, unique_code, nominal akhir amount, qris_id, qris_name, qr_data_url, invoice, dan waktu kedaluwarsa.'
+    title: 'Getting Started',
+    sections: [
+      { id: 'introduction', label: 'Introduction' },
+      { id: 'authentication', label: 'Authentication' },
+      { id: 'flow', label: 'Flow Overview' },
+      { id: 'setup', label: 'Setup' },
+      { id: 'amounts', label: 'Amount and Unique Code' }
+    ]
   },
   {
-    title: 'Polling status',
-    method: 'GET /api/v1/orders/INV-1001',
-    headers: 'X-API-Key',
-    note: 'Status order terikat pada lingkungan API Key dan ID invoice.'
+    title: 'REST API',
+    sections: [
+      { id: 'endpoints', label: 'Available Endpoints' },
+      { id: 'accounts', label: 'Available Accounts' },
+      { id: 'create-order', label: 'Create Order' },
+      { id: 'qris-image', label: 'QRIS Image' },
+      { id: 'order-status', label: 'Order Status' }
+    ]
   },
   {
-    title: 'Android listener native',
-    method: 'POST /api/listener/{environment}/mutations',
-    headers: 'Authorization: Bearer <listener-key>',
-    body: '{"reference":"wallet-tx-123","amount":50137,"source":"DANA","occurred_at":"2026-03-01T10:00:00.000Z"}',
-    note: 'Buat Listener API Key di Developer → API Key, pilih environment yang sama. Cek koneksi: GET /api/listener/{environment}/health. Hanya mutasi yang cocok dengan tepat satu order pending yang otomatis mengubah status menjadi PAID. Sumber aplikasi diteruskan ke status order dan webhook; pencocokan listener bukan bukti settlement acquirer.'
+    title: 'Notifications',
+    sections: [
+      { id: 'webhook', label: 'Webhook' },
+      { id: 'listener', label: 'Mobile App Listener' }
+    ]
   },
   {
-    title: 'Outbound Webhook',
-    method: 'Event payment.succeeded',
-    headers: 'x-event-id, x-signature (HMAC-SHA256)',
-    note: 'Event dikirim memakai header x-event-id dan x-signature (HMAC-SHA256 dari body JSON). Body event memuat environment, qris_id, qris_name, payment_source, dan verification_method.'
+    title: 'Reference',
+    sections: [
+      { id: 'errors', label: 'Error Handling' },
+      { id: 'security', label: 'Security Notes' }
+    ]
   }
 ]
 
-export function ApiDocsView() {
+const qrisRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
+  --header "Content-Type: application/json" \\
+  --header "X-API-Key: $QRIS_API_KEY" \\
+  --data '{"invoice_id":"INV-2001","amount":50000,"qris_id":"4821"}'`
+
+const accountRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
+  --header "Content-Type: application/json" \\
+  --header "X-API-Key: $QRIS_API_KEY" \\
+  --data '{"invoice_id":"INV-2002","amount":75000,"payment_method":"account","account_id":"ACCOUNT_ID"}'`
+
+const webhookVerification = `const { createHmac, timingSafeEqual } = require('node:crypto')
+
+function isValidWebhook(rawBody, signature, secret) {
+  const expected = createHmac('sha256', secret).update(rawBody).digest()
+  const received = Buffer.from(signature || '', 'hex')
+  return received.length === expected.length && timingSafeEqual(received, expected)
+}`
+
+function CodeBlock({ children }: { children: string }) {
   return (
-    <div className="flex flex-col gap-4 py-4 md:py-6 px-4 lg:px-6">
+    <pre className="bg-muted overflow-x-auto rounded-md p-3 text-xs leading-relaxed">
+      <code>{children}</code>
+    </pre>
+  )
+}
+
+function DocSection({
+  id,
+  title,
+  description,
+  children
+}: {
+  id: string
+  title: string
+  description?: string
+  children: ReactNode
+}) {
+  return (
+    <section id={id} className="scroll-mt-20">
       <Card>
         <CardHeader>
-          <CardTitle>API Docs & Plugin</CardTitle>
-          <CardDescription>Referensi endpoint yang tersedia.</CardDescription>
+          <CardTitle className="text-lg">{title}</CardTitle>
+          {description ? <CardDescription>{description}</CardDescription> : null}
         </CardHeader>
-        <CardContent className="space-y-6">
-          {entries.map(e => (
-            <div key={e.title}>
-              <h3 className="mb-2 font-semibold">{e.title}</h3>
-              <p className="mb-1 text-sm"><code className="bg-muted rounded px-1.5 py-0.5 text-xs">{e.method}</code></p>
-              {e.headers ? <p className="text-muted-foreground mb-1 text-xs">Header: <code>{e.headers}</code></p> : null}
-              {e.body ? (
-                <pre className="bg-muted mb-2 overflow-x-auto rounded-md p-3 text-xs"><code>{e.body}</code></pre>
+        <CardContent className="space-y-4 text-sm leading-6">{children}</CardContent>
+      </Card>
+    </section>
+  )
+}
+
+const errors = [
+  { id: 'invalid-order', status: '400', when: 'invoice_id atau amount hilang/tidak valid', action: 'Gunakan invoice_id 1-80 karakter yang valid dan amount integer positif.' },
+  { id: 'invalid-method', status: '400', when: 'payment_method bukan qris atau account', action: 'Kirim qris atau account; jika tidak dikirim, metode default adalah qris.' },
+  { id: 'invalid-qris-id', status: '400', when: 'qris_id tidak berisi empat digit', action: 'Kirim ID profil QRIS empat digit yang aktif pada environment key.' },
+  { id: 'invalid-unique-code', status: '400', when: 'unique_code atau nominal dasar tidak valid', action: 'Gunakan unique_code integer 1-999 dan nominal yang aman untuk penambahan kode.' },
+  { id: 'invalid-account', status: '400', when: 'account_id transfer tidak ada atau formatnya salah', action: 'Ambil ID dari GET /api/v1/accounts dan kirim pada order transfer.' },
+  { id: 'invalid-json', status: '400', when: 'Body bukan JSON valid', action: 'Kirim JSON valid dengan Content-Type: application/json.' },
+  { id: 'unauthorized', status: '401', when: 'API Key tidak ada atau tidak valid', action: 'Kirim X-API-Key yang aktif dan gunakan key untuk environment yang benar.' },
+  { id: 'not-found', status: '404', when: 'QRIS, rekening aktif, atau invoice tidak ditemukan', action: 'Periksa ID dan pastikan resource berada di environment API Key.' },
+  { id: 'conflict-invoice', status: '409', when: 'invoice_id sudah digunakan', action: 'Untuk order baru, buat invoice_id baru. Setelah timeout, cek status invoice yang sama sebelum mengulang create.' },
+  { id: 'conflict-amount', status: '409', when: 'Nominal QRIS akhir sudah dipakai atau semua kode sedang terpakai', action: 'Coba lagi setelah order selesai atau gunakan unique_code lain.' },
+  { id: 'too-large', status: '413', when: 'Body request melebihi batas 32 KB', action: 'Kirim body JSON yang lebih kecil.' },
+  { id: 'invalid-payment-config', status: '422', when: 'Payload QRIS tidak valid atau rekening belum memiliki nomor lengkap', action: 'Perbaiki payload QRIS atau lengkapi nomor rekening tujuan.' },
+  { id: 'qris-unavailable', status: '503', when: 'Profil QRIS belum aktif/tersedia pada environment tersebut', action: 'Aktifkan dan validasi profil QRIS di environment yang terikat dengan API Key.' },
+  { id: 'server-error', status: '500', when: 'Terjadi kegagalan internal', action: 'Jangan menganggap pembayaran berhasil; catat request dan coba lagi dengan backoff.' }
+]
+
+export function ApiDocsView() {
+  const [activeSection, setActiveSection] = useState('introduction')
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(navigation.map(group => [group.title, true]))
+  )
+  const environment = getEnvironment()
+  const serverOrigin = window.location.origin
+
+  const scrollToSection = (id: string) => {
+    setActiveSection(id)
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  return (
+    <div className="flex flex-col gap-4 px-4 py-4 md:py-6 lg:px-6">
+      <div>
+        <h1 className="text-2xl font-semibold">API Docs</h1>
+        <p className="text-muted-foreground mt-1 text-sm">
+          Panduan integrasi REST, transfer rekening, webhook, dan listener untuk Sandbox maupun Production.
+        </p>
+      </div>
+      <div className="grid items-start gap-4 lg:grid-cols-[230px_minmax(0,1fr)]">
+        <nav
+          aria-label="Navigasi dokumentasi API"
+          className="bg-card top-16 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-lg border p-3 lg:sticky"
+        >
+          {navigation.map(group => (
+            <div key={group.title} className="mb-2">
+              <button
+                type="button"
+                aria-expanded={Boolean(openGroups[group.title])}
+                onClick={() => setOpenGroups(current => ({
+                  ...current,
+                  [group.title]: !current[group.title]
+                }))}
+                className="hover:bg-muted flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-sm font-semibold"
+              >
+                {group.title}
+                <IconChevronDown
+                  className={`size-4 transition-transform ${openGroups[group.title] ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {openGroups[group.title] ? (
+                <ul className="ml-3 space-y-0.5 border-l pl-2">
+                  {group.sections.map(section => (
+                    <li key={section.id}>
+                      <button
+                        type="button"
+                        aria-current={activeSection === section.id ? 'location' : undefined}
+                        onClick={() => scrollToSection(section.id)}
+                        className={`w-full rounded-md px-2 py-1.5 text-left text-sm ${
+                          activeSection === section.id
+                            ? 'bg-primary/10 text-primary font-medium'
+                            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                        }`}
+                      >
+                        {section.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               ) : null}
-              <p className="text-muted-foreground text-sm">{e.note}</p>
             </div>
           ))}
-        </CardContent>
-      </Card>
+        </nav>
+
+        <main className="min-w-0 space-y-4">
+          <DocSection
+            id="introduction"
+            title="Introduction"
+            description="Gateway menerima permintaan order dari backend aplikasi Anda dan membantu menyajikan instruksi pembayaran."
+          >
+            <p>
+              REST API mendukung pembuatan order QRIS dan transfer ke rekening aktif. API Key menentukan
+              environment order; Sandbox dan Production memiliki data, QRIS, rekening, webhook, dan key terpisah.
+            </p>
+            <p>
+              Status order dapat diperiksa lewat polling atau diterima melalui Outbound Webhook. Listener Android
+              dapat mencatat mutasi notifikasi, tetapi pencocokannya bersifat heuristik dan bukan settlement resmi.
+            </p>
+          </DocSection>
+
+          <DocSection
+            id="authentication"
+            title="Authentication"
+            description={`Gunakan API Key REST untuk environment ${environment} yang sedang dipilih.`}
+          >
+            <p>
+              Semua endpoint REST di bawah ini membutuhkan header <code>X-API-Key</code>. Key terikat pada
+              environment saat diterbitkan sehingga tidak perlu mengirim header environment tambahan.
+            </p>
+            <CodeBlock>{`X-API-Key: qpk_sandbox_...`}</CodeBlock>
+            <p>
+              Listener memakai kredensial berbeda, yaitu <code>Authorization: Bearer &lt;listener-key&gt;</code>.
+              Jangan menggunakan Listener API Key untuk endpoint REST.
+            </p>
+            <p>
+              API Key adalah kredensial backend. Jangan menaruhnya di browser, aplikasi mobile pengguna, bundle
+              frontend, atau repositori. Browser/mobile sebaiknya memanggil backend aplikasi Anda; backend tersebut
+              yang menghubungi Gateway.
+            </p>
+          </DocSection>
+
+          <DocSection id="flow" title="Flow Overview">
+            <ol className="list-inside list-decimal space-y-2">
+              <li>Siapkan profil QRIS dan rekening aktif pada environment yang akan digunakan.</li>
+              <li>Buat API Key pada halaman API Key dan simpan secret di konfigurasi backend integrator.</li>
+              <li>Untuk transfer, ambil daftar rekening aktif; buat order dengan metode dan rekening tujuan.</li>
+              <li>Tampilkan QRIS PNG atau detail transfer dari respons order kepada pengguna.</li>
+              <li>Terima Webhook atau polling status hingga order menjadi PAID; deduplikasi berdasarkan invoice/event.</li>
+            </ol>
+          </DocSection>
+
+          <DocSection id="setup" title="Setup" description="Uji end-to-end di Sandbox sebelum mengaktifkan Production.">
+            <ol className="list-inside list-decimal space-y-2">
+              <li>
+                Di menu QRIS merchant, buat/aktifkan profil QRIS dan catat ID empat digitnya. Di menu Rekening,
+                aktifkan rekening dan pastikan nomor lengkap telah diatur.
+              </li>
+              <li>
+                Pilih Sandbox pada dashboard, lalu buat API Key REST. Di halaman API Key tersedia URL endpoint
+                lengkap yang mengikuti origin dashboard.
+              </li>
+              <li>
+                Simpan key sebagai secret di server aplikasi, misalnya <code>QRIS_API_KEY</code>. Jangan kirim
+                key ke perangkat pengguna.
+              </li>
+              <li>
+                Buat order uji, pastikan instruksi yang tampil sesuai, lalu lakukan pembayaran uji dan periksa
+                status atau webhook.
+              </li>
+              <li>
+                Sebelum Production, siapkan profil QRIS, rekening, key, dan webhook Production secara terpisah.
+                API Key Production tidak dapat mengakses data Sandbox.
+              </li>
+            </ol>
+          </DocSection>
+
+          <DocSection id="amounts" title="Amount and Unique Code">
+            <ul className="list-inside list-disc space-y-2">
+              <li><code>amount</code> adalah nominal dasar sebagai integer positif atau string digit tanpa pemisah.</li>
+              <li>Untuk QRIS, sistem menambahkan kode unik 1 sampai 999 secara acak jika <code>unique_code</code> tidak dikirim.</li>
+              <li><code>unique_code</code> QRIS dapat ditentukan sendiri dengan integer 1 sampai 999; nominal akhir adalah jumlah keduanya.</li>
+              <li>Nominal akhir QRIS yang masih digunakan order pending tidak dapat dipakai ulang dalam environment yang sama.</li>
+              <li>Transfer rekening memakai nominal persis yang diminta dan <code>unique_code</code> bernilai 0.</li>
+              <li>Format seperti <code>&quot;50.000&quot;</code> ditolak karena pemisah ribuan ambigu. Tidak ada konfigurasi biaya/harga layanan pada API.</li>
+            </ul>
+          </DocSection>
+
+          <DocSection id="endpoints" title="Available Endpoints">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[560px] text-left text-sm">
+                <thead className="border-b text-xs uppercase text-muted-foreground">
+                  <tr><th className="py-2 pr-3">Method</th><th className="py-2 pr-3">Path</th><th className="py-2">Tujuan</th></tr>
+                </thead>
+                <tbody className="divide-y">
+                  <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/v1/accounts</code></td><td className="py-2">Daftar rekening aktif pada environment key.</td></tr>
+                  <tr><td className="py-2 pr-3">POST</td><td className="py-2 pr-3"><code>/api/v1/orders</code></td><td className="py-2">Buat order QRIS atau transfer rekening.</td></tr>
+                  <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/v1/orders/{'{invoice_id}'}</code></td><td className="py-2">Ambil status dan detail order.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              Ganti <code>{serverOrigin}</code> dengan base URL server yang tertera di halaman API Key bila
+              aplikasi integrator tidak berjalan pada host yang sama.
+            </p>
+          </DocSection>
+
+          <DocSection
+            id="accounts"
+            title="Available Accounts"
+            description="Endpoint ini hanya mengembalikan rekening aktif yang sudah memiliki nomor lengkap di environment API Key; nomor lengkap tidak dikirim pada daftar."
+          >
+            <CodeBlock>{`GET ${serverOrigin}/api/v1/accounts
+X-API-Key: $QRIS_API_KEY`}</CodeBlock>
+            <CodeBlock>{`[
+  {
+    "id": "ACCOUNT_ID",
+    "name": "BCA Operasional",
+    "bank": "BCA",
+    "account_number_masked": "****7890"
+  }
+]`}</CodeBlock>
+            <p>
+              Gunakan <code>id</code> sebagai <code>account_id</code> saat membuat order transfer. Nomor rekening
+              lengkap diberikan dalam respons order yang terautentikasi agar backend aplikasi dapat menyajikan
+              instruksi transfer. Jika tidak ada rekening yang memenuhi syarat, responsnya adalah array kosong.
+            </p>
+          </DocSection>
+
+          <DocSection id="create-order" title="Create Order" description="Semua request menggunakan JSON dan X-API-Key.">
+            <h3 className="font-semibold">QRIS</h3>
+            <p>
+              <code>qris_id</code> wajib berisi ID empat digit dari profil QRIS. <code>payment_method</code> boleh
+              tidak dikirim karena default-nya adalah <code>qris</code>.
+            </p>
+            <CodeBlock>{qrisRequest}</CodeBlock>
+            <h3 className="font-semibold">Transfer rekening</h3>
+            <p>
+              Ambil ID dari <code>GET /api/v1/accounts</code>. Rekening harus aktif dan sudah mempunyai nomor
+              lengkap pada environment API Key.
+            </p>
+            <CodeBlock>{accountRequest}</CodeBlock>
+            <p>
+              <code>invoice_id</code> harus unik dalam environment, 1 sampai 80 karakter yang terdiri dari huruf,
+              angka, titik, garis bawah, atau tanda hubung. QRIS mengembalikan kode unik; transfer tidak memakai
+              kode unik dan tidak menghasilkan gambar QR.
+            </p>
+          </DocSection>
+
+          <DocSection id="qris-image" title="QRIS Image">
+            <p>
+              Gateway membentuk payload QRIS dinamis dan merendernya menjadi PNG di server. Respons
+              <code> POST /api/v1/orders</code> berisi <code>qr_data_url</code> dengan format
+              <code> data:image/png;base64,...</code>; respons tidak mengharuskan aplikasi membuat QR dari payload.
+            </p>
+            <CodeBlock>{`{
+  "payment_method": "qris",
+  "amount": 50137,
+  "base_amount": 50000,
+  "unique_code": 137,
+  "qr_data_url": "data:image/png;base64,..."
+}`}</CodeBlock>
+            <p>Di web, tampilkan langsung sebagai gambar:</p>
+            <CodeBlock>{`<img src={order.qr_data_url} alt="QR pembayaran" />`}</CodeBlock>
+            <p>
+              Simpan nilai <code>qr_data_url</code> dari respons create untuk menampilkan QR selama pembayaran.
+              Endpoint status sengaja tidak mengirim ulang gambar base64 agar polling tetap ringan.
+            </p>
+          </DocSection>
+
+          <DocSection id="order-status" title="Order Status">
+            <p>
+              Poll status memakai invoice yang sama dengan order. Gunakan interval wajar dan hentikan polling
+              setelah status terminal <code>PAID</code> atau waktu <code>expires_at</code> terlewati.
+            </p>
+            <CodeBlock>{`GET ${serverOrigin}/api/v1/orders/INV-2001
+X-API-Key: $QRIS_API_KEY`}</CodeBlock>
+            <CodeBlock>{`{
+  "invoice_id": "INV-2001",
+  "amount": 50137,
+  "payment_method": "qris",
+  "status": "PENDING",
+  "expires_at": "2026-12-05T05:00:00.000Z",
+  "paid_at": null,
+  "payment_source": null
+}`}</CodeBlock>
+            <p>
+              Untuk order transfer, respons status juga memuat snapshot <code>account_id</code>,
+              <code> account_name</code>, <code>account_bank</code>, dan <code>account_number</code>. Informasi
+              tersebut dipakai backend integrator untuk menampilkan instruksi yang sama setelah halaman dimuat ulang.
+            </p>
+          </DocSection>
+
+          <DocSection id="webhook" title="Webhook" description="Webhook memberi notifikasi saat order berhasil ditandai lunas.">
+            <ol className="list-inside list-decimal space-y-2">
+              <li>Di menu Webhook, daftarkan endpoint HTTPS dan secret minimal 16 karakter pada environment yang sesuai.</li>
+              <li>Gateway mengirim event <code>payment.succeeded</code> dengan header <code>x-event-id</code> dan <code>x-signature</code>.</li>
+              <li>Verifikasi HMAC-SHA256 pada raw request body sebelum memproses event.</li>
+              <li>Simpan <code>x-event-id</code> untuk deduplikasi. Jika event ID sudah diproses, jangan memproses pembayaran dua kali.</li>
+            </ol>
+            <CodeBlock>{webhookVerification}</CodeBlock>
+            <p>Contoh body event:</p>
+            <CodeBlock>{`{
+  "id": "EVENT_ID",
+  "event": "payment.succeeded",
+  "invoice_id": "INV-2001",
+  "amount": 50137,
+  "paid_at": "2026-12-05T04:30:00.000Z",
+  "environment": "sandbox",
+  "payment_source": "DANA",
+  "payment_method": "qris",
+  "qris_id": "4821",
+  "qris_name": "QRIS Toko",
+  "account_id": null,
+  "account_name": null,
+  "account_bank": null,
+  "verification_method": "android_listener"
+}`}</CodeBlock>
+            <p>
+              Webhook dikirim ketika order berstatus PAID, baik melalui listener maupun konfirmasi manual admin.
+              Pengiriman saat ini dicatat satu kali tanpa antrean retry otomatis. Periksa Delivery History di menu
+              Webhook dan sediakan polling sebagai fallback.
+            </p>
+          </DocSection>
+
+          <DocSection id="listener" title="Mobile App Listener">
+            <p>
+              Listener key berbeda dari REST API Key. Buat key atau QR pairing di halaman API Key, pilih
+              environment yang sama dengan order, lalu masukkan URL server di perangkat.
+            </p>
+            <div className="space-y-2">
+              <p><code>GET /api/listener/{'{environment}'}/health</code> memeriksa koneksi.</p>
+              <p><code>GET /api/listener/{'{environment}'}/accounts</code> mengambil rekening aktif untuk pemetaan mutasi.</p>
+              <p><code>POST /api/listener/{'{environment}'}/mutations</code> mengirim mutasi masuk.</p>
+            </div>
+            <CodeBlock>{`Authorization: Bearer $LISTENER_API_KEY
+Content-Type: application/json
+
+{
+  "reference": "bank-tx-123",
+  "amount": 75000,
+  "source": "BCA",
+  "occurred_at": "2026-12-05T04:30:00.000Z",
+  "account_id": "ACCOUNT_ID"
+}`}</CodeBlock>
+            <p>
+              Mutasi harus berisi referensi dan nominal positif. Untuk mencocokkan order transfer, kirim
+              <code> account_id</code> rekening yang menerima dana. Respons <code>202</code> dapat berisi
+              <code> matched: false</code> jika tidak ada order yang cocok atau kecocokan ambigu; jangan menganggap
+              respons diterima sebagai bukti pembayaran.
+            </p>
+            <p>
+              Pembacaan notifikasi bersifat heuristik. Isi notifikasi tidak diperlakukan sebagai settlement resmi;
+              uji pada Sandbox dan sediakan pemeriksaan admin atau integrasi acquirer resmi.
+            </p>
+          </DocSection>
+
+          <DocSection id="errors" title="Error Handling" description="Error REST menggunakan JSON { error: string }.">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead className="border-b text-xs uppercase text-muted-foreground">
+                  <tr><th className="py-2 pr-3">HTTP</th><th className="py-2 pr-3">Penyebab umum</th><th className="py-2">Tindakan</th></tr>
+                </thead>
+                <tbody className="divide-y">
+                  {errors.map(error => (
+                    <tr key={error.id}>
+                      <td className="py-2 pr-3 font-mono">{error.status}</td>
+                      <td className="py-2 pr-3">{error.when}</td>
+                      <td className="py-2">{error.action}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p>
+              Detail pesan server ada pada field <code>error</code>. Listener memiliki respons tersendiri:
+              <code> 202</code> berarti mutasi diterima tetapi dapat belum cocok, <code>200</code> dengan
+              <code> duplicate: true</code> berarti referensi sudah pernah diterima, <code>400</code> untuk
+              payload tidak valid, <code>401</code> untuk key salah, dan <code>503</code> bila listener belum
+              dikonfigurasi.
+            </p>
+            <p>
+              Pada kegagalan jaringan atau HTTP <code>5xx</code>, gunakan retry terbatas dengan exponential
+              backoff dan pertahankan <code>invoice_id</code> yang sama hanya untuk membaca order yang sudah dibuat.
+              Jangan membuat order pembayaran baru secara otomatis tanpa memastikan hasil request sebelumnya.
+            </p>
+          </DocSection>
+
+          <DocSection id="security" title="Security Notes">
+            <ul className="list-inside list-disc space-y-2">
+              <li>Simpan API Key di secret manager atau environment backend; cabut dan buat ulang key jika terungkap.</li>
+              <li>Gunakan key Sandbox untuk pengujian dan key Production hanya di server Production.</li>
+              <li>Gunakan HTTPS untuk koneksi aplikasi dan endpoint Webhook.</li>
+              <li>Validasi signature webhook dari raw body dan deduplikasi event sebelum mengubah status internal aplikasi.</li>
+              <li>Listener dan pencocokan nominal adalah otomasi heuristik; untuk jaminan settlement gunakan API acquirer resmi.</li>
+            </ul>
+          </DocSection>
+        </main>
+      </div>
     </div>
   )
 }

@@ -153,6 +153,29 @@ CREATE TABLE IF NOT EXISTS listener_pairings (
 );
 CREATE INDEX IF NOT EXISTS idx_listener_pairings_expiry ON listener_pairings(expires_at);
 `);
+  },
+  // 6: account-transfer orders with reviewable account snapshots.
+  () => {
+    ensureColumn('accounts', 'account_number', 'TEXT');
+    ensureColumn('orders', 'payment_method', "TEXT NOT NULL DEFAULT 'qris'");
+    ensureColumn('orders', 'account_id', 'TEXT');
+    ensureColumn('orders', 'account_name', 'TEXT');
+    ensureColumn('orders', 'account_bank', 'TEXT');
+    ensureColumn('orders', 'account_number', 'TEXT');
+  },
+  // 7: recover legacy account numbers stored unmasked in the display-only field.
+  () => {
+    const legacyAccounts = db.prepare(`SELECT id,account_number_masked FROM accounts
+      WHERE (account_number IS NULL OR TRIM(account_number)='')
+        AND account_number_masked IS NOT NULL`).all();
+    const updateAccountNumber = db.prepare(`UPDATE accounts
+      SET account_number=?,account_number_masked=? WHERE id=?`);
+    for (const account of legacyAccounts) {
+      const number = account.account_number_masked.trim();
+      if (!/^[\d -]+$/.test(number) || !/\d/.test(number)) continue;
+      const compactNumber = number.replace(/[\s-]/g, '');
+      updateAccountNumber.run(number, `****${compactNumber.slice(-4)}`, account.id);
+    }
   }
 ];
 

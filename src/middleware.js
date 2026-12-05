@@ -36,7 +36,13 @@ function requireApiKey(req, res, next) {
   next();
 }
 
-function requireQrisId(req, res, next) {
+function requireApiPaymentMethod(req, res, next) {
+  const paymentMethod = req.body?.payment_method ?? 'qris';
+  if (!['qris', 'account'].includes(paymentMethod)) {
+    return res.status(400).json({ error: 'payment_method harus qris atau account' });
+  }
+  if (paymentMethod === 'account') return next();
+
   const qrisId = typeof req.body?.qris_id === 'string'
     ? req.body.qris_id
     : Number.isSafeInteger(req.body?.qris_id) ? String(req.body.qris_id) : '';
@@ -82,7 +88,7 @@ module.exports = {
   hash,
   admin,
   requireApiKey,
-  requireQrisId,
+  requireApiPaymentMethod,
   listener,
   parseAmount
 };

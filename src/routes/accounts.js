@@ -5,46 +5,83 @@ const { admin, now } = require('../middleware');
 
 const router = express.Router();
 
+function maskAccountNumber(value) {
+  const compact = value.replace(/[\s-]/g, '');
+  return `****${compact.slice(-4)}`;
+}
+
 router.get('/', admin, (req, res) => {
   res.json(db.prepare(
-    'SELECT id,name,bank,account_number_masked,active,created_at FROM accounts WHERE environment=? ORDER BY created_at DESC'
+    'SELECT id,name,bank,account_number,account_number_masked,active,created_at FROM accounts WHERE environment=? ORDER BY created_at DESC'
   ).all(req.environment));
 });
 
 router.post('/', admin, (req, res) => {
-  const { name, bank, account_number_masked } = req.body || {};
+  const { name, bank, account_number, account_number_masked } = req.body || {};
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) {
     return res.status(400).json({ error: 'Nama rekening harus 2-80 karakter' });
   }
   if (bank !== undefined && (typeof bank !== 'string' || bank.trim().length > 60)) {
     return res.status(400).json({ error: 'Nama bank maksimal 60 karakter' });
   }
+  if (account_number !== undefined && (typeof account_number !== 'string' || account_number.trim().length > 40)) {
+    return res.status(400).json({ error: 'Nomor rekening maksimal 40 karakter' });
+  }
   if (account_number_masked !== undefined && (typeof account_number_masked !== 'string' || account_number_masked.length > 40)) {
     return res.status(400).json({ error: 'Nomor rekening tersamar maksimal 40 karakter' });
   }
   const id = crypto.randomUUID();
+  const normalizedNumber = account_number?.trim() || null;
+  const maskedNumber = account_number_masked?.trim() || (normalizedNumber ? maskAccountNumber(normalizedNumber) : null);
   try {
-    db.prepare('INSERT INTO accounts(id,environment,name,bank,account_number_masked,active,created_at) VALUES(?,?,?,?,?,1,?)')
-      .run(id, req.environment, name.trim(), bank?.trim() || null, account_number_masked?.trim() || null, now());
+    db.prepare('INSERT INTO accounts(id,environment,name,bank,account_number,account_number_masked,active,created_at) VALUES(?,?,?,?,?,?,1,?)')
+      .run(id, req.environment, name.trim(), bank?.trim() || null, normalizedNumber, maskedNumber, now());
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
       return res.status(409).json({ error: 'Nama rekening sudah dipakai pada environment ini' });
     }
     throw error;
   }
-  res.status(201).json({ id, name: name.trim(), bank: bank?.trim() || null, account_number_masked: account_number_masked?.trim() || null, active: true });
+  res.status(201).json({
+    id, name: name.trim(), bank: bank?.trim() || null,
+    account_number: normalizedNumber,
+    account_number_masked: maskedNumber, active: true
+  });
 });
 
 router.patch('/:id', admin, (req, res) => {
   const current = db.prepare('SELECT * FROM accounts WHERE id=? AND environment=?').get(req.params.id, req.environment);
   if (!current) return res.status(404).json({ error: 'Rekening tidak ditemukan' });
-  const { name, bank, account_number_masked, active } = req.body || {};
+  const { name, bank, account_number, account_number_masked, active } = req.body || {};
   if (name !== undefined && (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80)) {
     return res.status(400).json({ error: 'Nama rekening tidak valid' });
   }
+  if (bank !== undefined && (typeof bank !== 'string' || bank.trim().length > 60)) {
+    return res.status(400).json({ error: 'Nama bank maksimal 60 karakter' });
+  }
+  if (account_number !== undefined && (typeof account_number !== 'string' || account_number.trim().length > 40)) {
+    return res.status(400).json({ error: 'Nomor rekening maksimal 40 karakter' });
+  }
+  if (account_number_masked !== undefined && (typeof account_number_masked !== 'string' || account_number_masked.length > 40)) {
+    return res.status(400).json({ error: 'Nomor rekening tersamar maksimal 40 karakter' });
+  }
   if (active !== undefined && typeof active !== 'boolean') return res.status(400).json({ error: 'active harus boolean' });
-  db.prepare('UPDATE accounts SET name=?,bank=?,account_number_masked=?,active=? WHERE id=? AND environment=?')
-    .run(name?.trim() || current.name, bank?.trim() ?? current.bank, account_number_masked?.trim() ?? current.account_number_masked, active === undefined ? current.active : Number(active), current.id, req.environment);
+  const normalizedNumber = account_number === undefined
+    ? current.account_number
+    : account_number.trim() || null;
+  let maskedNumber = current.account_number_masked;
+  if (account_number_masked !== undefined) maskedNumber = account_number_masked.trim() || null;
+  else if (account_number !== undefined) maskedNumber = normalizedNumber ? maskAccountNumber(normalizedNumber) : null;
+  db.prepare('UPDATE accounts SET name=?,bank=?,account_number=?,account_number_masked=?,active=? WHERE id=? AND environment=?')
+    .run(
+      name?.trim() || current.name,
+      bank?.trim() ?? current.bank,
+      normalizedNumber,
+      maskedNumber,
+      active === undefined ? current.active : Number(active),
+      current.id,
+      req.environment
+    );
   res.json({ id: current.id, ok: true });
 });
 

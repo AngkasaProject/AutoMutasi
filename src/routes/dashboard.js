@@ -12,7 +12,9 @@ router.get('/', admin, (req, res) => {
             COALESCE(SUM(status='PAID'),0) paid
      FROM orders WHERE environment=?`
   ).get(environment);
-  const orders = db.prepare('SELECT invoice_id, amount, base_amount, unique_code, status, expires_at, paid_at, payment_source, qris_id, qris_name, created_at FROM orders WHERE environment=? ORDER BY created_at DESC LIMIT 50').all(environment);
+  const orders = db.prepare(`SELECT invoice_id, amount, base_amount, unique_code, payment_method, account_id, account_name,
+    account_bank, status, expires_at, paid_at, payment_source, qris_id, qris_name, created_at
+    FROM orders WHERE environment=? ORDER BY created_at DESC LIMIT 50`).all(environment);
   const mutations = db.prepare('SELECT source, reference, amount, occurred_at, received_at, matched_order_id FROM mutations WHERE environment=? ORDER BY received_at DESC LIMIT 50').all(environment);
   const webhooks = db.prepare('SELECT id,url,active FROM webhook_configs WHERE environment=? ORDER BY rowid DESC').all(environment);
   const deliveries = db.prepare('SELECT event_id,url,status,attempted_at FROM webhook_deliveries WHERE environment=? ORDER BY attempted_at DESC LIMIT 50').all(environment);

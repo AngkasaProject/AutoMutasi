@@ -198,11 +198,17 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const accountResponse = await fetch(`${baseUrl}/api/accounts`, {
     method: 'POST',
     headers: adminHeaders('sandbox'),
-    body: JSON.stringify({ name: 'BCA Operasional', bank: 'BCA', account_number_masked: '****1234' })
+    body: JSON.stringify({
+      name: 'BCA Operasional',
+      bank: 'BCA',
+      account_number: '1234567890'
+    })
   });
   assert.equal(accountResponse.status, 201);
   const account = await accountResponse.json();
   assert.equal(account.active, true);
+  assert.equal(account.account_number, '1234567890');
+  assert.equal(account.account_number_masked, '****7890');
 
   const duplicateAccount = await fetch(`${baseUrl}/api/accounts`, {
     method: 'POST',
@@ -218,7 +224,10 @@ test('listener keys, unique amount reservations and payment source work end-to-e
     headers: { authorization: `Bearer ${sandboxKey.key}` }
   });
   assert.equal(listenerAccountsResponse.status, 200);
-  assert.deepEqual((await listenerAccountsResponse.json()).map(item => item.id), [account.id]);
+  const listenerAccounts = await listenerAccountsResponse.json();
+  assert.deepEqual(listenerAccounts.map(item => item.id), [account.id]);
+  assert.equal(listenerAccounts[0].account_number_masked, '****7890');
+  assert.equal('account_number' in listenerAccounts[0], false);
   assert.equal((await fetch(`${baseUrl}/api/listener/sandbox/accounts`)).status, 401);
   const inactiveAccountResponse = await fetch(`${baseUrl}/api/accounts`, {
     method: 'POST',
@@ -230,8 +239,10 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal((await fetch(`${baseUrl}/api/accounts/${inactiveAccount.id}`, {
     method: 'PATCH',
     headers: adminHeaders('sandbox'),
-    body: JSON.stringify({ active: false })
+    body: JSON.stringify({ active: false, account_number: '1122334455' })
   })).status, 200);
+  const updatedAccounts = await (await fetch(`${baseUrl}/api/accounts`, { headers: adminHeaders('sandbox') })).json();
+  assert.equal(updatedAccounts.find(item => item.id === inactiveAccount.id).account_number_masked, '****4455');
   const activeListenerAccounts = await (await fetch(`${baseUrl}/api/listener/sandbox/accounts`, {
     headers: { authorization: `Bearer ${sandboxKey.key}` }
   })).json();
@@ -329,6 +340,240 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(paidOrder.status, 'PAID');
   assert.equal(paidOrder.payment_source, 'DANA');
   assert.equal(dashboard.listenerKeys.some(item => item.id === sandboxKey.id), true);
+
+  const accountOrderResponse = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({
+      invoice_id: 'INV-ACCOUNT-AUTO',
+      amount: 65000,
+      payment_method: 'account',
+      account_id: account.id
+    })
+  });
+  assert.equal(accountOrderResponse.status, 201);
+  const accountOrder = await accountOrderResponse.json();
+  assert.equal(accountOrder.payment_method, 'account');
+  assert.equal(accountOrder.amount, 65000);
+  assert.equal(accountOrder.unique_code, 0);
+  assert.equal(accountOrder.qris_id, null);
+  assert.equal(accountOrder.qr_data_url, null);
+  assert.equal(accountOrder.account_number, '1234567890');
+
+  const accountOrderDetailsResponse = await fetch(`${baseUrl}/api/orders/${accountOrder.invoice_id}`, {
+    headers: adminHeaders('sandbox')
+  });
+  assert.equal(accountOrderDetailsResponse.status, 200);
+  const accountOrderDetails = await accountOrderDetailsResponse.json();
+  assert.equal(accountOrderDetails.account_number, '1234567890');
+  assert.equal(accountOrderDetails.qr_data_url, null);
+  assert.equal('qris_payload' in accountOrderDetails, false);
+  const apiKeyResponse = await fetch(`${baseUrl}/api/keys`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'Integration API' })
+  });
+  assert.equal(apiKeyResponse.status, 201);
+  const apiKey = await apiKeyResponse.json();
+  const apiHeaders = { 'x-api-key': apiKey.key };
+  const incompleteAccountResponse = await fetch(`${baseUrl}/api/accounts`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'Rekening Belum Diatur' })
+  });
+  assert.equal(incompleteAccountResponse.status, 201);
+  const incompleteAccount = await incompleteAccountResponse.json();
+  assert.equal((await fetch(`${baseUrl}/api/v1/accounts`)).status, 401);
+  const publicAccountsResponse = await fetch(`${baseUrl}/api/v1/accounts`, { headers: apiHeaders });
+  assert.equal(publicAccountsResponse.status, 200);
+  const publicAccounts = await publicAccountsResponse.json();
+  assert.deepEqual(publicAccounts.map(item => item.id), [account.id]);
+  assert.equal(publicAccounts[0].account_number_masked, '****7890');
+  assert.equal('account_number' in publicAccounts[0], false);
+  const incompletePublicAccountOrder = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-ACCOUNT-INCOMPLETE',
+      amount: 71001,
+      payment_method: 'account',
+      account_id: incompleteAccount.id
+    })
+  });
+  assert.equal(incompletePublicAccountOrder.status, 422);
+  const productionApiKeyResponse = await fetch(`${baseUrl}/api/keys`, {
+    method: 'POST',
+    headers: adminHeaders('production'),
+    body: JSON.stringify({ name: 'Production Integration API' })
+  });
+  assert.equal(productionApiKeyResponse.status, 201);
+  const productionApiKey = await productionApiKeyResponse.json();
+  const productionAccounts = await fetch(`${baseUrl}/api/v1/accounts`, {
+    headers: { 'x-api-key': productionApiKey.key }
+  });
+  assert.deepEqual(await productionAccounts.json(), []);
+
+  const publicOrderDetails = await fetch(`${baseUrl}/api/v1/orders/${accountOrder.invoice_id}`, {
+    headers: apiHeaders
+  });
+  assert.equal(publicOrderDetails.status, 200);
+  const publicOrder = await publicOrderDetails.json();
+  assert.equal(publicOrder.payment_method, 'account');
+  assert.equal(publicOrder.account_number, '1234567890');
+  assert.equal(publicOrder.account_name, 'BCA Operasional');
+
+  const publicQrisOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-QRIS',
+      amount: 50000,
+      qris_id: profile.qris_id
+    })
+  });
+  assert.equal(publicQrisOrderResponse.status, 201);
+  const publicQrisOrder = await publicQrisOrderResponse.json();
+  assert.equal(publicQrisOrder.payment_method, 'qris');
+  assert.match(publicQrisOrder.qr_data_url, /^data:image\/png;base64,/);
+  assert.equal('qris_payload' in publicQrisOrder, false);
+  const publicQrisStatusResponse = await fetch(`${baseUrl}/api/v1/orders/${publicQrisOrder.invoice_id}`, {
+    headers: apiHeaders
+  });
+  assert.equal(publicQrisStatusResponse.status, 200);
+  assert.equal('qr_data_url' in await publicQrisStatusResponse.json(), false);
+
+  const publicAccountOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-ACCOUNT',
+      amount: 71000,
+      payment_method: 'account',
+      account_id: account.id
+    })
+  });
+  assert.equal(publicAccountOrderResponse.status, 201);
+  const publicAccountOrder = await publicAccountOrderResponse.json();
+  assert.equal(publicAccountOrder.payment_method, 'account');
+  assert.equal(publicAccountOrder.account_number, '1234567890');
+  assert.equal(publicAccountOrder.unique_code, 0);
+  assert.equal(publicAccountOrder.qr_data_url, null);
+  const publicAccountMutationResponse = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      reference: 'api-account-transfer-success',
+      amount: publicAccountOrder.amount,
+      source: 'BCA',
+      account_id: account.id
+    })
+  });
+  assert.equal(publicAccountMutationResponse.status, 202);
+  assert.equal((await publicAccountMutationResponse.json()).matched, true);
+  const paidPublicAccountOrder = await fetch(`${baseUrl}/api/v1/orders/${publicAccountOrder.invoice_id}`, {
+    headers: apiHeaders
+  });
+  assert.equal(paidPublicAccountOrder.status, 200);
+  const paidPublicAccountDetails = await paidPublicAccountOrder.json();
+  assert.equal(paidPublicAccountDetails.status, 'PAID');
+  assert.equal(paidPublicAccountDetails.account_number, '1234567890');
+  assert.equal((await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-ACCOUNT-UNKNOWN',
+      amount: 71001,
+      payment_method: 'account',
+      account_id: 'unknown-account'
+    })
+  })).status, 404);
+
+  const secondaryAccountResponse = await fetch(`${baseUrl}/api/accounts`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({
+      name: 'Mandiri Operasional',
+      bank: 'Mandiri',
+      account_number: '9988776655'
+    })
+  });
+  assert.equal(secondaryAccountResponse.status, 201);
+  const secondaryAccount = await secondaryAccountResponse.json();
+  assert.equal(secondaryAccount.account_number_masked, '****6655');
+  const wrongAccountMutation = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      reference: 'account-wrong-destination',
+      amount: accountOrder.amount,
+      source: 'BCA',
+      account_id: secondaryAccount.id
+    })
+  });
+  assert.equal(wrongAccountMutation.status, 202);
+  assert.equal((await wrongAccountMutation.json()).matched, false);
+
+  const accountMutation = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      reference: 'account-transfer-success',
+      amount: accountOrder.amount,
+      source: 'BCA',
+      account_id: account.id
+    })
+  });
+  assert.equal(accountMutation.status, 202);
+  assert.equal((await accountMutation.json()).matched, true);
+  const accountOrderAfterMutation = await fetch(`${baseUrl}/api/orders/${accountOrder.invoice_id}`, {
+    headers: adminHeaders('sandbox')
+  });
+  assert.equal((await accountOrderAfterMutation.json()).status, 'PAID');
+
+  const ambiguousAccountOrderA = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({
+      invoice_id: 'INV-ACCOUNT-MANUAL-A',
+      amount: 78000,
+      payment_method: 'account',
+      account_id: account.id
+    })
+  });
+  const ambiguousAccountOrderB = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({
+      invoice_id: 'INV-ACCOUNT-MANUAL-B',
+      amount: 78000,
+      payment_method: 'account',
+      account_id: account.id
+    })
+  });
+  assert.equal(ambiguousAccountOrderA.status, 201);
+  assert.equal(ambiguousAccountOrderB.status, 201);
+  const ambiguousAccountOrder = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      reference: 'account-transfer-ambiguous',
+      amount: 78000,
+      source: 'BCA',
+      account_id: account.id
+    })
+  });
+  assert.equal((await ambiguousAccountOrder.json()).matched, false);
+  const manualAccountPayment = await fetch(`${baseUrl}/api/orders/INV-ACCOUNT-MANUAL-A/mark-paid`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox')
+  });
+  assert.equal(manualAccountPayment.status, 200);
+  const manualAccountDetails = await fetch(`${baseUrl}/api/orders/INV-ACCOUNT-MANUAL-A`, {
+    headers: adminHeaders('sandbox')
+  });
+  const manualAccount = await manualAccountDetails.json();
+  assert.equal(manualAccount.status, 'PAID');
+  assert.equal(manualAccount.payment_source, 'admin_manual');
 
   const reusedAmount = await fetch(`${baseUrl}/api/orders`, {
     method: 'POST',

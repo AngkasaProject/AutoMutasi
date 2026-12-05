@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { IconPlus, IconTrash, IconBuildingBank } from '@tabler/icons-react'
+import { IconPlus, IconTrash, IconBuildingBank, IconPencil } from '@tabler/icons-react'
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Table,
   TableBody,
@@ -22,18 +23,25 @@ export function AccountsView() {
   const accountsQuery = useQuery<Account[]>(() => api.accounts(), [], 30000)
   const [name, setName] = useState('')
   const [bank, setBank] = useState('')
-  const [masked, setMasked] = useState('')
+  const [accountNumber, setAccountNumber] = useState('')
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null)
+  const [editingNumber, setEditingNumber] = useState('')
+  const [savingNumber, setSavingNumber] = useState(false)
 
   const accounts = accountsQuery.data ?? []
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      await api.createAccount({ name, bank: bank || undefined, account_number_masked: masked || undefined })
+      await api.createAccount({
+        name,
+        bank: bank || undefined,
+        account_number: accountNumber
+      })
       toast.success('Rekening ditambahkan.')
       setName('')
       setBank('')
-      setMasked('')
+      setAccountNumber('')
       accountsQuery.refresh()
     } catch (error) {
       toast.error(`Gagal menambah rekening: ${(error as Error).message}`)
@@ -46,6 +54,22 @@ export function AccountsView() {
       accountsQuery.refresh()
     } catch (error) {
       toast.error(`Gagal mengubah rekening: ${(error as Error).message}`)
+    }
+  }
+
+  const handleUpdateNumber = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editingAccount) return
+    setSavingNumber(true)
+    try {
+      await api.updateAccount(editingAccount.id, { account_number: editingNumber })
+      toast.success('Nomor rekening diperbarui.')
+      setEditingAccount(null)
+      accountsQuery.refresh()
+    } catch (error) {
+      toast.error(`Gagal memperbarui nomor rekening: ${(error as Error).message}`)
+    } finally {
+      setSavingNumber(false)
     }
   }
 
@@ -66,8 +90,8 @@ export function AccountsView() {
         <CardHeader>
           <CardTitle>Rekening bank</CardTitle>
           <CardDescription>
-            Mutasi masuk dari notifikasi Android dicatat per rekening. Rekening aktif pertama dipakai bila
-            listener tidak mengirim <code>account_id</code>.
+            Nomor rekening lengkap digunakan untuk instruksi transfer; listener Android tetap hanya menerima
+            nomor tersamar. Mutasi masuk dicatat per rekening.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -80,9 +104,9 @@ export function AccountsView() {
               <Label htmlFor="accountBank">Bank</Label>
               <Input id="accountBank" value={bank} onChange={e => setBank(e.target.value)} maxLength={60} placeholder="BCA" />
             </div>
-            <div className="min-w-[140px] flex-1 space-y-1">
-              <Label htmlFor="accountMasked">Nomor (tersamar)</Label>
-              <Input id="accountMasked" value={masked} onChange={e => setMasked(e.target.value)} maxLength={40} placeholder="****1234" />
+            <div className="min-w-[180px] flex-1 space-y-1">
+              <Label htmlFor="accountNumber">Nomor rekening lengkap</Label>
+              <Input id="accountNumber" value={accountNumber} onChange={e => setAccountNumber(e.target.value)} required maxLength={40} placeholder="1234567890" />
             </div>
             <Button type="submit"><IconPlus className="size-4" /> Tambah</Button>
           </form>
@@ -102,7 +126,7 @@ export function AccountsView() {
                   <TableRow>
                     <TableCell colSpan={5} className="text-muted-foreground py-8 text-center text-sm">
                       <IconBuildingBank className="mx-auto mb-2 size-5" />
-                      Belum ada rekening. Tambahkan rekening tujuan QRIS Anda.
+                      Belum ada rekening. Tambahkan rekening tujuan transfer.
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -117,12 +141,88 @@ export function AccountsView() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button variant="outline" size="sm" onClick={() => handleToggle(account)}>
-                          {account.active ? 'Nonaktifkan' : 'Aktifkan'}
-                        </Button>
-                        <Button variant="ghost" size="icon" className="ml-1 size-8" onClick={() => handleDelete(account)}>
-                          <IconTrash className="size-4" />
-                        </Button>
+                        <div className="flex items-center justify-end gap-1">
+                          <Popover
+                            open={editingAccount?.id === account.id}
+                            onOpenChange={open => {
+                              if (open) {
+                                setEditingAccount(account)
+                                setEditingNumber(account.account_number ?? '')
+                              } else if (editingAccount?.id === account.id) {
+                                setEditingAccount(null)
+                              }
+                            }}
+                          >
+                            <PopoverTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-8"
+                                aria-label={`Edit rekening ${account.name}`}
+                              >
+                                <IconPencil className="size-4" />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" side="left" className="w-80">
+                              <form onSubmit={handleUpdateNumber} className="space-y-4">
+                                <div className="space-y-1">
+                                  <h3 className="text-sm font-medium">Pengaturan rekening</h3>
+                                  <p className="text-muted-foreground text-xs">
+                                    {account.name} · {account.bank ?? 'Bank tidak ditentukan'}
+                                  </p>
+                                </div>
+                                <div className="space-y-2">
+                                  <Label htmlFor={`editAccountNumber-${account.id}`}>Nomor rekening</Label>
+                                  <Input
+                                    id={`editAccountNumber-${account.id}`}
+                                    value={editingNumber}
+                                    onChange={e => setEditingNumber(e.target.value)}
+                                    required
+                                    maxLength={40}
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between gap-3 text-sm">
+                                  <span>Rekening aktif</span>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-muted-foreground text-xs">
+                                      {account.active ? 'Aktif' : 'Nonaktif'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={account.active}
+                                      aria-label={`Status rekening ${account.name}`}
+                                      onClick={() => void handleToggle(account)}
+                                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
+                                        account.active ? 'bg-primary' : 'bg-muted'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`pointer-events-none block size-5 rounded-full bg-background shadow-sm transition-transform ${
+                                          account.active ? 'translate-x-5' : 'translate-x-0.5'
+                                        }`}
+                                      />
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="flex justify-end">
+                                  <Button type="submit" size="sm" disabled={savingNumber}>
+                                    {savingNumber ? 'Menyimpan…' : 'Simpan'}
+                                  </Button>
+                                </div>
+                              </form>
+                            </PopoverContent>
+                          </Popover>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8"
+                            aria-label={`Hapus rekening ${account.name}`}
+                            onClick={() => handleDelete(account)}
+                          >
+                            <IconTrash className="size-4" />
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))

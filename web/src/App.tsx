@@ -12,7 +12,6 @@ import { TransactionsView } from '@/views/transactions'
 import { MutationsView } from '@/views/mutations'
 import { WebhooksView } from '@/views/webhooks'
 import { ApiKeysView } from '@/views/api-keys'
-import { DocumentsView } from '@/views/documents'
 import { ApiDocsView } from '@/views/api-docs'
 import { AccountsView } from '@/views/accounts'
 import { api } from '@/lib/api'
@@ -40,7 +39,7 @@ function DashboardRoutes({
             <Route path="/accounts" element={<AccountsView />} />
             <Route path="/webhooks" element={<WebhooksView />} />
             <Route path="/api-keys" element={<ApiKeysView />} />
-            <Route path="/documents" element={<DocumentsView />} />
+            <Route path="/documents" element={<Navigate to="/api-docs" replace />} />
             <Route path="/api-docs" element={<ApiDocsView />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

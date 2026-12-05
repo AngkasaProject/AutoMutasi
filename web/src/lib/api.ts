@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 
 export type Environment = 'sandbox' | 'production'
+export type PaymentMethod = 'qris' | 'account'
 
 export interface DashboardData {
   environment: Environment
@@ -25,12 +26,17 @@ export interface Order {
   amount: number
   base_amount?: number
   unique_code?: number
+  payment_method: PaymentMethod
+  account_id: string | null
+  account_name: string | null
+  account_bank: string | null
   status: 'PENDING' | 'PAID'
   expires_at: string
   paid_at: string | null
   payment_source: string | null
   qris_id: string | null
   qris_name: string | null
+  qr_data_url?: string | null
   created_at: string
 }
 
@@ -38,6 +44,7 @@ export interface Account {
   id: string
   name: string
   bank: string | null
+  account_number: string | null
   account_number_masked: string | null
   active: boolean
   created_at: string
@@ -115,13 +122,27 @@ export interface CreatedOrder {
   amount: number
   base_amount: number
   unique_code: number
+  payment_method: PaymentMethod
+  account_id: string | null
+  account_name: string | null
+  account_bank: string | null
+  account_number: string | null
   status: string
   expires_at: string
   created_at: string
+  paid_at?: string | null
+  payment_source?: string | null
   environment: Environment
-  qris_id: string
-  qris_name: string
-  qr_data_url: string
+  qris_id: string | null
+  qris_name: string | null
+  qr_data_url: string | null
+}
+
+export interface OrderDetails extends Order {
+  base_amount: number
+  unique_code: number
+  account_number: string | null
+  qr_data_url: string | null
 }
 
 export interface Stats {
@@ -216,6 +237,8 @@ export const api = {
     request<void>(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createOrder: (body: Record<string, unknown>) =>
     request<CreatedOrder>('/api/orders', { method: 'POST', body: JSON.stringify(body) }),
+  orderDetails: (invoiceId: string) =>
+    request<OrderDetails>(`/api/orders/${encodeURIComponent(invoiceId)}`),
   markPaid: (invoiceId: string) =>
     request<{ ok: boolean }>(`/api/orders/${encodeURIComponent(invoiceId)}/mark-paid`, {
       method: 'POST',

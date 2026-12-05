@@ -5,7 +5,6 @@ import {
   IconArrowsUpDown,
   IconWebhook,
   IconKey,
-  IconFileText,
   IconCode,
   IconBuildingBank
 } from '@tabler/icons-react'
@@ -40,9 +39,9 @@ const groups: { label: string; items: NavItem[] }[] = [
     items: [
       { id: 'overview', label: 'Ringkasan', path: '/', icon: <IconLayoutDashboard /> },
       { id: 'qris', label: 'QRIS merchant', path: '/qris', icon: <IconQrcode /> },
+      { id: 'accounts', label: 'Rekening', path: '/accounts', icon: <IconBuildingBank /> },
       { id: 'transactions', label: 'Transaksi', path: '/transactions', icon: <IconReceipt2 /> },
-      { id: 'mutations', label: 'Mutasi masuk', path: '/mutations', icon: <IconArrowsUpDown /> },
-      { id: 'accounts', label: 'Rekening', path: '/accounts', icon: <IconBuildingBank /> }
+      { id: 'mutations', label: 'Mutasi masuk', path: '/mutations', icon: <IconArrowsUpDown /> }
     ]
   },
   {
@@ -50,8 +49,7 @@ const groups: { label: string; items: NavItem[] }[] = [
     items: [
       { id: 'webhooks', label: 'Webhook', path: '/webhooks', icon: <IconWebhook /> },
       { id: 'api-keys', label: 'API Key', path: '/api-keys', icon: <IconKey /> },
-      { id: 'documents', label: 'Document', path: '/documents', icon: <IconFileText /> },
-      { id: 'api-docs', label: 'API Docs & Plugin', path: '/api-docs', icon: <IconCode /> }
+      { id: 'api-docs', label: 'API Docs', path: '/api-docs', icon: <IconCode /> }
     ]
   }
 ]

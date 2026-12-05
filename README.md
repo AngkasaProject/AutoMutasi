@@ -37,16 +37,17 @@ docker compose down
 
 ## Dashboard
 
-- Navigasi sidebar berkelompok menjadi QRIS (Ringkasan, QRIS merchant, Transaksi, Mutasi masuk) dan Developer (Webhook, API Key, Document, API Docs & Plugin). Halaman Webhook memiliki tab Outbound Webhook dan Delivery History. Hanya konten halaman aktif yang ditampilkan; tautan lama `#integrations` tetap diarahkan ke Webhook.
+- Navigasi sidebar berkelompok menjadi QRIS (Ringkasan, QRIS merchant, Rekening, Transaksi, Mutasi masuk) dan Developer (Webhook, API Key, API Docs). Halaman Webhook memiliki tab Outbound Webhook dan Delivery History. Hanya konten halaman aktif yang ditampilkan; tautan lama `#integrations` tetap diarahkan ke Webhook.
 - Ringkasan total, pending, dan pembayaran berhasil; transaksi dan mutasi terbaru diperbarui berkala.
+- Menu Rekening berada tepat di bawah QRIS merchant. Menu Transaksi dapat membuat order QRIS atau instruksi transfer ke rekening aktif. Transaksi rekening menyimpan snapshot nama, bank, dan nomor rekening lengkap agar detail penerima dan nominal tetap dapat dilihat ulang di panel detail.
 - Kelola profil QRIS dengan mengunggah gambar PNG, JPG, atau WebP (maksimum 8 MB). Bundle lokal `jsQR` membaca kode dan memeriksa payload/CRC di browser; payload disimpan untuk proses server, tetapi tidak ditampilkan. Setiap profil memiliki ID QR acak empat digit. Hanya satu profil yang aktif per environment; mengaktifkan profil lain otomatis menonaktifkan yang sebelumnya. Profil yang masih dipakai order pending tidak dapat dihapus.
 - Pilih profil QRIS berdasarkan nama/ID dan buat order. Hasil QR dinamis tampil berdampingan dengan form, termasuk nama, ID tanpa awalan `#`, nominal, status, dan waktu kedaluwarsa. QR dapat diunduh sebagai PNG atau disalin sebagai gambar; payload tidak ditampilkan atau disalin sebagai teks.
-- Nominal yang dimasukkan adalah nominal dasar. Sistem menambahkan kode unik acak 1–999; dashboard dan REST API juga mendukung kode custom. Nominal akhir dijaga unik di antara seluruh order pending pada environment yang sama, bukan hanya order dengan nominal dasar yang sama. Reservasi dilepas ketika order lunas atau kedaluwarsa, sehingga kode dapat dipakai ulang; riwayat order tetap disimpan.
+- Untuk QRIS, nominal yang dimasukkan adalah nominal dasar. Sistem menambahkan kode unik acak 1–999; dashboard dan REST API juga mendukung kode custom. Nominal akhir dijaga unik di antara seluruh order pending pada environment yang sama, bukan hanya order dengan nominal dasar yang sama. Reservasi dilepas ketika order lunas atau kedaluwarsa, sehingga kode dapat dipakai ulang; riwayat order tetap disimpan. Transaksi rekening menggunakan nominal persis yang dimasukkan tanpa QR atau kode unik.
 - Kelola endpoint webhook HTTPS serta lihat status pengiriman.
-- Buat/cabut API key integrasi. Nilai key penuh hanya ditampilkan sekali setelah pembuatan.
+- Buat/cabut API key integrasi dan salin URL REST/listener yang sesuai dengan server serta environment aktif. Nilai key penuh hanya ditampilkan sekali setelah pembuatan.
 - Buat/cabut Listener API Key Android secara terpisah dari API key REST. Key terikat pada environment, hash key disimpan server, dan nilai penuh hanya ditampilkan sekali setelah dibuat.
 - Pilih lingkungan Sandbox atau Production. Profil QRIS, order, mutasi, webhook, API key, dan riwayat konfirmasi dipisahkan per lingkungan; halaman Production menampilkan peringatan aktif.
-- Order yang masih menunggu dapat ditandai lunas oleh admin melalui dialog konfirmasi sederhana setelah memastikan pembayaran sudah diterima. Tindakan ini tercatat dalam audit dan mengirim event webhook dengan `verification_method: "admin_manual"`.
+- Klik status transaksi yang masih menunggu untuk membuka dialog konfirmasi lunas manual setelah memastikan pembayaran sudah diterima. Tindakan ini tercatat dalam audit dan mengirim event webhook dengan `verification_method: "admin_manual"`. Aksi detail pada transaksi terbaru memuat ulang detail QRIS atau rekening di panel samping.
 - Setiap order menampilkan sumber aplikasi pembayaran yang dikirim listener (misalnya label aplikasi wallet) atau konfirmasi admin manual. Listener memakai pencocokan heuristik dan bukan settlement terverifikasi acquirer.
 - Login admin memakai password scrypt, cookie HTTP-only SameSite Strict, sesi SQLite, dan pembatasan percobaan login. Aktifkan `NODE_ENV=production` di balik HTTPS agar cookie Secure.
 
@@ -58,7 +59,20 @@ Buat profil QRIS dan webhook terpisah di Production sebelum mengeluarkan API key
 
 ## API integrasi
 
-Semua endpoint integrasi memakai header `X-API-Key` yang dibuat dari dashboard. Lingkungan order ditentukan oleh API key tersebut. Saat membuat order melalui API, sertakan `qris_id` empat digit dari daftar QRIS pada dashboard. API mengembalikan gambar QR sebagai `qr_data_url`; payload QR tidak dikirim sebagai teks.
+REST API menggunakan header `X-API-Key`. Key terikat pada environment saat dibuat, dan URL lengkap untuk server saat ini tampil pada halaman Developer → API Key. Simpan key hanya di backend aplikasi Anda; jangan masukkan ke browser atau aplikasi pengguna. Untuk daftar endpoint, contoh request/response, webhook, listener, dan katalog error, buka API Docs di dashboard.
+
+### Daftar rekening aktif
+
+Untuk menampilkan pilihan transfer, ambil rekening aktif pada environment key:
+
+```http
+GET /api/v1/accounts
+X-API-Key: qpk_sandbox_...
+```
+
+Respons berisi `id`, `name`, `bank`, dan `account_number_masked`. Nomor lengkap tidak disertakan pada daftar ini.
+
+### Buat order QRIS
 
 ```http
 POST /api/v1/orders
@@ -68,15 +82,35 @@ X-API-Key: qpk_sandbox_...
 {"invoice_id":"INV-1001","amount":50000,"qris_id":"4821"}
 ```
 
-`amount` adalah nominal dasar. Kode unik acak 1–999 ditambahkan secara default; kirim `unique_code` bernilai integer 1–999 jika ingin menentukan kode sendiri. `amount` harus integer positif atau string digit murni (`"50000"`); format ambigu seperti `"50.000"` ditolak dengan HTTP 400. Respons berisi `base_amount`, `unique_code`, nominal akhir `amount`, `qris_id`, `qris_name`, `qr_data_url`, invoice, dan waktu kedaluwarsa. Tampilkan QR di aplikasi pemanggil, misalnya dengan mengatur `src` elemen gambar ke `qr_data_url`. Kode unik yang menghasilkan nominal akhir yang sedang dipakai order pending pada environment yang sama ditolak dengan HTTP 409. Kode bisa dipakai kembali setelah order lunas atau kedaluwarsa; catatan transaksi lama tidak dihapus. Status dapat dipoll dengan `GET /api/v1/orders/INV-1001`; respons status menyertakan `qris_id`, `qris_name`, `status`, dan `payment_source`. API key yang dicabut langsung tidak dapat dipakai lagi.
+`payment_method` default adalah `qris`. Sertakan `qris_id` empat digit dari profil QRIS environment tersebut. Nominal dasar dapat berupa integer positif atau string digit murni (`"50000"`); format ambigu seperti `"50.000"` ditolak dengan HTTP 400. Kode unik acak 1–999 ditambahkan secara default. Kirim `unique_code` integer 1–999 bila ingin memilihnya sendiri; nominal akhir yang masih digunakan order pending tidak dapat dipakai ulang.
+
+Gateway membuat QRIS dinamis dan merender gambar PNG di server. Respons create berisi `qr_data_url` (`data:image/png;base64,...`), jadi aplikasi cukup menampilkan gambar tersebut dan tidak perlu mengubah payload QR menjadi gambar. Simpan `qr_data_url` dari respons create; endpoint polling status tidak mengirim gambar base64.
+
+### Buat order transfer rekening
+
+```http
+POST /api/v1/orders
+Content-Type: application/json
+X-API-Key: qpk_sandbox_...
+
+{"invoice_id":"INV-1002","amount":75000,"payment_method":"account","account_id":"ACCOUNT_ID"}
+```
+
+`account_id` harus berasal dari daftar rekening aktif pada environment yang sama. Respons create/status menyertakan snapshot nama, bank, dan nomor rekening lengkap untuk ditampilkan sebagai instruksi transfer. Order transfer memakai nominal persis yang diminta, tanpa QRIS dan tanpa kode unik.
+
+### Polling dan error
+
+Ambil status dengan `GET /api/v1/orders/{invoice_id}` menggunakan key yang sama. Respons memuat status (`PENDING` atau `PAID`), waktu kedaluwarsa/pelunasan, sumber pembayaran, dan snapshot rekening untuk order transfer. `invoice_id` unik pada setiap environment.
+
+Error REST berbentuk JSON `{ "error": "..." }`. HTTP 400 berarti input tidak valid, 401 API Key tidak valid, 404 resource tidak ditemukan/aktif, 409 invoice atau nominal unik bentrok, 413 body terlalu besar, 422 konfigurasi QRIS/rekening tidak valid, 503 QRIS belum tersedia pada environment, dan 500 kegagalan server. Gunakan pesan `error` untuk diagnosis dan jangan menganggap timeout sebagai pembayaran berhasil.
 
 ## Webhook
 
-Daftarkan URL HTTPS dan secret minimal 16 karakter pada lingkungan yang sesuai. Saat order dikonfirmasi lunas, endpoint menerima JSON event `payment.succeeded`, header `x-event-id` dan `x-signature`. Body event memuat `environment`, `qris_id`, `qris_name`, `payment_source`, dan `verification_method` (`android_listener` atau `admin_manual`). Signature adalah HMAC-SHA256 dari body JSON. Gunakan event ID untuk deduplikasi. Versi ini mencatat hasil sekali kirim; retry queue belum diterapkan.
+Daftarkan URL HTTPS dan secret minimal 16 karakter pada lingkungan yang sesuai. Saat order dikonfirmasi lunas, endpoint menerima JSON event `payment.succeeded`, header `x-event-id` dan `x-signature`. Body event memuat `environment`, `payment_method`, detail QRIS atau rekening tujuan, `payment_source`, dan `verification_method` (`android_listener` atau `admin_manual`). Signature adalah HMAC-SHA256 dari body JSON. Gunakan event ID untuk deduplikasi. Versi ini mencatat hasil sekali kirim; retry queue belum diterapkan.
 
 ## Android listener dan pencocokan
 
-Source aplikasi Android Kotlin ada di `android/`. Build debug memerlukan JDK 17+ dan Android SDK 35; jalankan `.\gradlew.bat :app:assembleDebug` dari folder `android/`. APK hasil build berada di `android/app/build/outputs/apk/debug/app-debug.apk`.
+Listener Android merupakan client terpisah dari source gateway ini. Hubungkan client dengan Listener API Key dan URL server dari menu Developer → API Key.
 
 Langkah menghubungkan perangkat:
 
@@ -92,7 +126,7 @@ Key Sandbox dan Production disimpan terpisah secara terenkripsi di perangkat. UR
 
 Daftar rekening aktif dapat diambil listener dari `GET /api/listener/{environment}/accounts` dengan header `Authorization: Bearer <listener-key>`. Setiap objek memuat `id`, `name`, `bank`, dan `account_number_masked`. Saat mengirim mutasi, Android menyertakan `account_id` pilihan; bila tidak ada, server mengaitkan mutasi ke rekening aktif pertama atau menyimpan `account_id` kosong jika belum ada rekening aktif.
 
-Listener notifikasi bukan settlement resmi. Backend otomatis menandai order PAID pada Sandbox maupun Production hanya jika tepat satu order pending cocok dengan nominal akhir; nominal yang ambigu atau tidak cocok tetap perlu ditinjau. Ini adalah perilaku heuristik yang diminta untuk pengujian dan dapat salah atau dipalsukan, termasuk di Production. Untuk konfirmasi pembayaran berjaminan, hubungkan API/webhook resmi acquirer. Pembuatan payload QRIS hanya membentuk QR pembayaran dengan nominal, bukan memproses settlement.
+Listener Android yang sudah diuji untuk QRIS menggunakan pembacaan notifikasi yang sama untuk menerima mutasi transfer rekening; tidak diperlukan parser notifikasi baru. Backend otomatis menandai order PAID pada Sandbox maupun Production hanya jika tepat satu order pending cocok dengan nominal; untuk transaksi rekening, rekening tujuan juga harus cocok dengan `account_id` mutasi. Nominal yang ambigu atau tidak cocok tetap pending agar admin dapat meninjau dan mengonfirmasi manual. Ini adalah perilaku heuristik yang dapat salah atau dipalsukan, termasuk di Production, dan bukan settlement resmi. Untuk konfirmasi pembayaran berjaminan, hubungkan API/webhook resmi acquirer. Pembuatan payload QRIS hanya membentuk QR pembayaran dengan nominal, bukan memproses settlement.
 
 Tombol simulasi pembayaran sintetis tersedia di aplikasi Android hanya saat Sandbox dipilih. Gunakan nominal akhir yang tercantum pada order Sandbox; simulasi tidak dapat dipakai saat Production aktif.
 

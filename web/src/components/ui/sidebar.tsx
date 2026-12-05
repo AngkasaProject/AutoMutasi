@@ -39,7 +39,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
       <div
         data-slot="sidebar-wrapper"
         data-state={open ? 'expanded' : 'collapsed'}
-        className="group/sidebar-wrapper flex min-h-svh w-full"
+        className="group/sidebar-wrapper flex h-svh w-full overflow-hidden"
       >
         {children}
       </div>
@@ -55,7 +55,7 @@ function Sidebar({ children }: { children: React.ReactNode }) {
         data-slot="sidebar"
         data-state={open ? 'expanded' : 'collapsed'}
         className={cn(
-          'bg-sidebar text-sidebar-foreground hidden shrink-0 border-r transition-[width] duration-200 md:flex md:flex-col',
+          'bg-sidebar text-sidebar-foreground hidden h-svh shrink-0 border-r transition-[width] duration-200 md:flex md:flex-col',
           open ? 'w-72' : 'w-16'
         )}
       >
@@ -75,7 +75,7 @@ function SidebarInset({ className, ...props }: React.ComponentProps<'main'>) {
   return (
     <main
       data-slot="sidebar-inset"
-      className={cn('bg-background relative flex min-w-0 flex-1 flex-col', className)}
+      className={cn('bg-background relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto', className)}
       {...props}
     />
   )

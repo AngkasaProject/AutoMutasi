@@ -14,7 +14,7 @@ import {
   TableHeader,
   TableRow
 } from '@/components/ui/table'
-import { api, type ApiKey, type ListenerKey } from '@/lib/api'
+import { api, getEnvironment, type ApiKey, type ListenerKey } from '@/lib/api'
 import { useQuery } from '@/hooks/use-query'
 
 const formatDate = (value: string) =>
@@ -33,6 +33,28 @@ export function ApiKeysView() {
   const [newApiKey, setNewApiKey] = useState('')
   const [newListenerKey, setNewListenerKey] = useState('')
   const [pairing, setPairing] = useState<Awaited<ReturnType<typeof api.createListenerPairing>> | null>(null)
+  const origin = window.location.origin
+  const environment = getEnvironment()
+  const endpointGroups = [
+    {
+      title: 'REST API',
+      description: 'Gunakan API Key REST pada header X-API-Key.',
+      endpoints: [
+        { method: 'GET', label: 'Daftar rekening aktif', url: `${origin}/api/v1/accounts` },
+        { method: 'POST', label: 'Buat order QRIS atau transfer', url: `${origin}/api/v1/orders` },
+        { method: 'GET', label: 'Cek status order', url: `${origin}/api/v1/orders/{invoice_id}` }
+      ]
+    },
+    {
+      title: 'Android listener',
+      description: `Gunakan Listener API Key pada header Authorization: Bearer <key> untuk environment ${environment}.`,
+      endpoints: [
+        { method: 'GET', label: 'Cek koneksi', url: `${origin}/api/listener/${environment}/health` },
+        { method: 'GET', label: 'Daftar rekening listener', url: `${origin}/api/listener/${environment}/accounts` },
+        { method: 'POST', label: 'Kirim mutasi masuk', url: `${origin}/api/listener/${environment}/mutations` }
+      ]
+    }
+  ]
 
   const handleCreateApiKey = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -74,7 +96,7 @@ export function ApiKeysView() {
   const handleCreatePairing = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      const result = await api.createListenerPairing(pairingName, window.location.origin)
+      const result = await api.createListenerPairing(pairingName, origin)
       setPairing(result)
       setPairingName('')
       toast.success('QR pairing Android berhasil dibuat.')
@@ -94,13 +116,62 @@ export function ApiKeysView() {
     }
   }
 
-  const copy = (text: string) => {
-    navigator.clipboard.writeText(text)
-    toast.success('Disalin.')
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success('Disalin ke clipboard.')
+    } catch (error) {
+      toast.error(`Gagal menyalin: ${(error as Error).message}`)
+    }
   }
 
   return (
     <div className="flex flex-col gap-4 py-4 md:py-6 px-4 lg:px-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>URL endpoint integrasi</CardTitle>
+          <CardDescription>
+            Alamat ini mengikuti server dashboard saat ini. Environment aktif: <strong>{environment}</strong>.
+            API Key terikat pada environment saat dibuat.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          {endpointGroups.map(group => (
+            <section key={group.title} className="space-y-2">
+              <div>
+                <h3 className="font-medium">{group.title}</h3>
+                <p className="text-muted-foreground text-xs">{group.description}</p>
+              </div>
+              <div className="divide-y rounded-lg border">
+                {group.endpoints.map(endpoint => (
+                  <div key={endpoint.url} className="flex items-center gap-3 p-3">
+                    <span className="bg-muted w-12 shrink-0 rounded px-1.5 py-1 text-center text-xs font-semibold">
+                      {endpoint.method}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">{endpoint.label}</p>
+                      <code className="text-muted-foreground block break-all text-xs">{endpoint.url}</code>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      aria-label={`Salin URL ${endpoint.label}`}
+                      onClick={() => void copy(endpoint.url)}
+                    >
+                      <IconCopy className="size-4" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+          <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+            Simpan API Key REST hanya di backend aplikasi Anda. Jangan menaruh key di source code browser,
+            aplikasi mobile pengguna, atau repositori publik.
+          </p>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>API Key</CardTitle>

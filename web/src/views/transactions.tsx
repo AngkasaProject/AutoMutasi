@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { IconDownload, IconCopy, IconLoader2 } from '@tabler/icons-react'
+import { IconBuildingBank, IconCheck, IconCopy, IconDownload, IconEye, IconLoader2 } from '@tabler/icons-react'
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,15 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
-import { api, type CreatedOrder, type Order, type QrisProfile } from '@/lib/api'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
+import { api, type Account, type CreatedOrder, type Order, type OrderDetails, type PaymentMethod, type QrisProfile } from '@/lib/api'
 import { useQuery } from '@/hooks/use-query'
 
 const money = (value: number) =>
@@ -23,33 +31,65 @@ const money = (value: number) =>
 const formatDate = (value: string) =>
   new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
+type PaymentDetails = CreatedOrder | OrderDetails
+
 export function TransactionsView() {
   const profilesQuery = useQuery<QrisProfile[]>(() => api.qrisProfiles(), [], 15000)
+  const accountsQuery = useQuery<Account[]>(() => api.accounts(), [], 15000)
   const ordersQuery = useQuery<{ data: Order[] }>(() => api.orders(20), [], 10000)
   const refresh = ordersQuery.refresh
   const [invoiceId, setInvoiceId] = useState('')
   const [amount, setAmount] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('qris')
   const [uniqueCodeMode, setUniqueCodeMode] = useState<'auto' | 'custom'>('auto')
   const [customCode, setCustomCode] = useState('')
   const [selectedProfile, setSelectedProfile] = useState('')
-  const [order, setOrder] = useState<CreatedOrder | null>(null)
+  const [selectedAccount, setSelectedAccount] = useState('')
+  const [order, setOrder] = useState<PaymentDetails | null>(null)
   const [loading, setLoading] = useState(false)
+  const [detailLoadingInvoice, setDetailLoadingInvoice] = useState<string | null>(null)
+  const [pendingInvoice, setPendingInvoice] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
 
-  const activeProfiles = (profilesQuery.data ?? []).filter(p => p.active)
+  const activeProfiles = (profilesQuery.data ?? []).filter(profile => profile.active)
+  const activeAccounts = (accountsQuery.data ?? []).filter(
+    account => account.active && Boolean(account.account_number?.trim())
+  )
+  const pendingOrder = (ordersQuery.data?.data ?? []).find(item => item.invoice_id === pendingInvoice)
+
+  useEffect(() => {
+    if (!selectedAccount && activeAccounts.length === 1) setSelectedAccount(activeAccounts[0].id)
+  }, [activeAccounts, selectedAccount])
+
+  useEffect(() => {
+    if (!order) return
+    const latest = (ordersQuery.data?.data ?? []).find(item => item.invoice_id === order.invoice_id)
+    if (!latest || (latest.status === order.status
+      && latest.paid_at === order.paid_at
+      && latest.payment_source === order.payment_source)) return
+    setOrder(current => current?.invoice_id === latest.invoice_id
+      ? { ...current, status: latest.status, paid_at: latest.paid_at, payment_source: latest.payment_source }
+      : current)
+  }, [ordersQuery.data, order])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     try {
       const body: Record<string, unknown> = {
+        payment_method: paymentMethod,
         invoice_id: invoiceId,
         amount: Number(amount)
       }
-      if (uniqueCodeMode === 'custom') body.unique_code = Number(customCode)
-      if (selectedProfile) body.qris_id = selectedProfile
+      if (paymentMethod === 'account') {
+        body.account_id = selectedAccount
+      } else {
+        if (uniqueCodeMode === 'custom') body.unique_code = Number(customCode)
+        if (selectedProfile) body.qris_id = selectedProfile
+      }
       const result = await api.createOrder(body)
       setOrder(result)
-      toast.success('QRIS dinamis berhasil dibuat.')
+      toast.success(paymentMethod === 'account' ? 'Instruksi transfer berhasil dibuat.' : 'QRIS dinamis berhasil dibuat.')
       refresh()
     } catch (error) {
       toast.error(`Transaksi gagal dibuat: ${(error as Error).message}`)
@@ -59,7 +99,7 @@ export function TransactionsView() {
   }
 
   const copyImage = async () => {
-    if (!order) return
+    if (!order?.qr_data_url) return
     try {
       if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined')
         throw new Error('Browser tidak mendukung salin gambar')
@@ -72,19 +112,88 @@ export function TransactionsView() {
     }
   }
 
+  const showDetails = async (item: Order) => {
+    setDetailLoadingInvoice(item.invoice_id)
+    try {
+      setOrder(await api.orderDetails(item.invoice_id))
+    } catch (error) {
+      toast.error(`Detail transaksi gagal dimuat: ${(error as Error).message}`)
+    } finally {
+      setDetailLoadingInvoice(null)
+    }
+  }
+
+  const handleMarkPaid = async () => {
+    if (!pendingInvoice) return
+    setConfirming(true)
+    try {
+      await api.markPaid(pendingInvoice)
+      setOrder(current => current?.invoice_id === pendingInvoice
+        ? { ...current, status: 'PAID', payment_source: 'admin_manual', paid_at: new Date().toISOString() }
+        : current)
+      toast.success('Transaksi dicatat lunas dengan konfirmasi admin manual.')
+      setPendingInvoice(null)
+      refresh()
+    } catch (error) {
+      toast.error(`Konfirmasi pembayaran gagal: ${(error as Error).message}`)
+    } finally {
+      setConfirming(false)
+    }
+  }
+
+  const isAccountOrder = order?.payment_method === 'account'
+
   return (
     <div className="flex flex-col gap-4 py-4 md:py-6 px-4 lg:px-6">
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Buat QRIS dinamis</CardTitle>
+            <CardTitle>{paymentMethod === 'account' ? 'Buat transaksi rekening' : 'Buat QRIS dinamis'}</CardTitle>
             <CardDescription>
-              Nominal dasar ditambah kode unik 1–999 secara acak. Pilih kode custom bila perlu.
+              {paymentMethod === 'account'
+                ? 'Buat instruksi transfer ke rekening aktif. Listener akan mencocokkan mutasi masuk.'
+                : 'Nominal dasar ditambah kode unik 1–999 secara acak. Pilih kode custom bila perlu.'}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
-              {activeProfiles.length > 1 ? (
+              <div className="space-y-2">
+                <Label>Metode pembayaran</Label>
+                <Select
+                  value={paymentMethod}
+                  onValueChange={value => setPaymentMethod(value === 'account' ? 'account' : 'qris')}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="qris">QRIS</SelectItem>
+                    <SelectItem value="account">Rekening</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {paymentMethod === 'account' ? (
+                <div className="space-y-2">
+                  <Label>Rekening tujuan</Label>
+                  <Select value={selectedAccount} onValueChange={setSelectedAccount}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Pilih rekening aktif" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {activeAccounts.map(account => (
+                        <SelectItem key={account.id} value={account.id}>
+                          {[account.name, account.bank].filter(Boolean).join(' · ')}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {activeAccounts.length === 0 ? (
+                    <p className="text-muted-foreground text-xs">
+                      Tambahkan rekening aktif dengan nomor lengkap pada menu Rekening.
+                    </p>
+                  ) : null}
+                </div>
+              ) : activeProfiles.length > 1 ? (
                 <div className="space-y-2">
                   <Label>Profil QRIS aktif</Label>
                   <Select value={selectedProfile} onValueChange={setSelectedProfile}>
@@ -92,9 +201,9 @@ export function TransactionsView() {
                       <SelectValue placeholder="Pilih QRIS aktif" />
                     </SelectTrigger>
                     <SelectContent>
-                      {activeProfiles.map(p => (
-                        <SelectItem key={p.qris_id} value={p.qris_id}>
-                          {p.name} · ID {p.qris_id}
+                      {activeProfiles.map(profile => (
+                        <SelectItem key={profile.qris_id} value={profile.qris_id}>
+                          {profile.name} · ID {profile.qris_id}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -115,7 +224,7 @@ export function TransactionsView() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="amount">Nominal dasar (Rupiah)</Label>
+                <Label htmlFor="amount">Nominal (Rupiah)</Label>
                 <Input
                   id="amount"
                   type="number"
@@ -126,31 +235,36 @@ export function TransactionsView() {
                   required
                 />
               </div>
-              <div className="space-y-2">
-                <Label>Kode unik</Label>
-                <Select value={uniqueCodeMode} onValueChange={v => setUniqueCodeMode(v as 'auto' | 'custom')}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">Otomatis (acak 1–999)</SelectItem>
-                    <SelectItem value="custom">Custom</SelectItem>
-                  </SelectContent>
-                </Select>
-                {uniqueCodeMode === 'custom' ? (
-                  <Input
-                    type="number"
-                    value={customCode}
-                    onChange={e => setCustomCode(e.target.value)}
-                    placeholder="137"
-                    min={1}
-                    max={999}
-                  />
-                ) : null}
-              </div>
-              <Button type="submit" disabled={loading}>
+              {paymentMethod === 'qris' ? (
+                <div className="space-y-2">
+                  <Label>Kode unik</Label>
+                  <Select value={uniqueCodeMode} onValueChange={value => setUniqueCodeMode(value === 'custom' ? 'custom' : 'auto')}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">Otomatis (acak 1–999)</SelectItem>
+                      <SelectItem value="custom">Custom</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {uniqueCodeMode === 'custom' ? (
+                    <Input
+                      type="number"
+                      value={customCode}
+                      onChange={e => setCustomCode(e.target.value)}
+                      placeholder="137"
+                      min={1}
+                      max={999}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+              <Button
+                type="submit"
+                disabled={loading || (paymentMethod === 'account' && !activeAccounts.length)}
+              >
                 {loading ? <IconLoader2 className="size-4 animate-spin" /> : null}
-                Buat QRIS
+                {paymentMethod === 'account' ? 'Buat transaksi' : 'Buat QRIS'}
               </Button>
             </form>
           </CardContent>
@@ -159,54 +273,88 @@ export function TransactionsView() {
         {order ? (
           <Card>
             <CardHeader>
-              <CardTitle>QRIS berhasil dibuat</CardTitle>
+              <CardTitle>{isAccountOrder ? 'Instruksi transfer' : 'Detail pembayaran QRIS'}</CardTitle>
               <CardDescription>{order.invoice_id}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <img src={order.qr_data_url} alt={`QR pembayaran ${order.invoice_id}`} className="mx-auto rounded-lg border" width={256} height={256} />
+              {isAccountOrder ? (
+                <div className="bg-muted/30 flex items-start gap-3 rounded-lg border p-4">
+                  <IconBuildingBank className="text-primary mt-0.5 size-5" />
+                  <div className="min-w-0 space-y-1 text-sm">
+                    <p className="font-semibold">{order.account_name}</p>
+                    <p className="text-muted-foreground">{order.account_bank || 'Bank tidak dicantumkan'}</p>
+                    <p className="font-mono font-medium break-all">{order.account_number || 'Nomor rekening tidak tersedia'}</p>
+                  </div>
+                </div>
+              ) : order.qr_data_url ? (
+                <img
+                  src={order.qr_data_url}
+                  alt={`QR pembayaran ${order.invoice_id}`}
+                  className="mx-auto rounded-lg border"
+                  width={256}
+                  height={256}
+                />
+              ) : (
+                <p className="text-muted-foreground rounded-lg border p-6 text-center text-sm">
+                  Gambar QR belum tersedia.
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-3 text-sm">
+                {!isAccountOrder ? (
+                  <>
+                    <div>
+                      <p className="text-muted-foreground text-xs">Nama QR</p>
+                      <p className="font-medium">{order.qris_name}</p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground text-xs">ID QR</p>
+                      <p><code className="text-xs">{order.qris_id}</code></p>
+                    </div>
+                  </>
+                ) : null}
                 <div>
-                  <p className="text-muted-foreground text-xs">Nama QR</p>
-                  <p className="font-medium">{order.qris_name}</p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground text-xs">ID QR</p>
-                  <p><code className="text-xs">{order.qris_id}</code></p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground text-xs">Nominal dasar</p>
+                  <p className="text-muted-foreground text-xs">{isAccountOrder ? 'Nominal transfer' : 'Nominal dasar'}</p>
                   <p className="font-medium">{money(order.base_amount)}</p>
                 </div>
-                <div>
-                  <p className="text-muted-foreground text-xs">Kode unik</p>
-                  <p className="font-medium">+{order.unique_code}</p>
-                </div>
+                {!isAccountOrder ? (
+                  <div>
+                    <p className="text-muted-foreground text-xs">Kode unik</p>
+                    <p className="font-medium">+{order.unique_code}</p>
+                  </div>
+                ) : null}
                 <div>
                   <p className="text-muted-foreground text-xs">Total dibayar</p>
                   <p className="font-semibold">{money(order.amount)}</p>
                 </div>
                 <div>
                   <p className="text-muted-foreground text-xs">Status</p>
-                  <Badge variant="outline">Menunggu</Badge>
+                  <Badge variant={order.status === 'PAID' ? 'default' : 'outline'}>
+                    {order.status === 'PAID' ? 'Lunas' : 'Menunggu'}
+                  </Badge>
                 </div>
                 <div>
                   <p className="text-muted-foreground text-xs">Berlaku sampai</p>
                   <p className="text-xs">{formatDate(order.expires_at)}</p>
                 </div>
               </div>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={copyImage}>
-                  <IconCopy className="size-4" /> Salin gambar
-                </Button>
-                <Button asChild variant="default" size="sm">
-                  <a href={order.qr_data_url} download={`QR-${order.invoice_id.replace(/[^\w.-]/g, '_')}.png`}>
-                    <IconDownload className="size-4" /> Unduh QR
-                  </a>
-                </Button>
-              </div>
-              <p className="text-muted-foreground text-xs">
-                QR pembayaran ini memiliki nominal tetap. Pastikan pelanggan membayar sebelum masa berlaku berakhir.
-              </p>
+              {!isAccountOrder ? (
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={copyImage} disabled={!order.qr_data_url}>
+                    <IconCopy className="size-4" /> Salin gambar
+                  </Button>
+                  {order.qr_data_url ? (
+                    <Button asChild variant="default" size="sm">
+                      <a href={order.qr_data_url} download={`QR-${order.invoice_id.replace(/[^\w.-]/g, '_')}.png`}>
+                        <IconDownload className="size-4" /> Unduh QR
+                      </a>
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-muted-foreground text-xs">
+                  Pastikan transfer dilakukan ke rekening dan nominal yang tertera.
+                </p>
+              )}
             </CardContent>
           </Card>
         ) : null}
@@ -215,33 +363,66 @@ export function TransactionsView() {
       <Card>
         <CardHeader>
           <CardTitle>Transaksi terbaru</CardTitle>
-          <CardDescription>Status diperbarui otomatis setiap 10 detik.</CardDescription>
+          <CardDescription>Status diperbarui otomatis setiap 10 detik. Klik status menunggu untuk konfirmasi pembayaran manual.</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="rounded-lg border">
+          <div className="overflow-x-auto rounded-lg border">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b">
                   <th className="p-2 text-left font-medium">Invoice</th>
+                  <th className="p-2 text-left font-medium">Metode</th>
                   <th className="p-2 text-left font-medium">Nominal</th>
                   <th className="p-2 text-left font-medium">Status</th>
                   <th className="p-2 text-left font-medium">Sumber</th>
                   <th className="p-2 text-left font-medium">Kedaluwarsa</th>
+                  <th className="p-2 text-right font-medium">Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 {(ordersQuery.data?.data ?? []).length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="text-muted-foreground p-6 text-center">Belum ada transaksi.</td>
+                    <td colSpan={7} className="text-muted-foreground p-6 text-center">Belum ada transaksi.</td>
                   </tr>
                 ) : (
-                  (ordersQuery.data?.data ?? []).map(o => (
-                    <tr key={o.invoice_id} className="border-b last:border-0">
-                      <td className="p-2 font-medium">{o.invoice_id}</td>
-                      <td className="p-2">{money(o.amount)}</td>
-                      <td className="p-2"><Badge variant={o.status === 'PAID' ? 'default' : 'outline'}>{o.status}</Badge></td>
-                      <td className="text-muted-foreground p-2 text-xs">{o.payment_source ?? '—'}</td>
-                      <td className="text-muted-foreground p-2 text-xs">{formatDate(o.expires_at)}</td>
+                  (ordersQuery.data?.data ?? []).map(item => (
+                    <tr key={item.invoice_id} className="border-b last:border-0">
+                      <td className="p-2 font-medium">{item.invoice_id}</td>
+                      <td className="p-2">{item.payment_method === 'account' ? 'Rekening' : 'QRIS'}</td>
+                      <td className="p-2">{money(item.amount)}</td>
+                      <td className="p-2">
+                        {item.status === 'PENDING' ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="h-auto p-0"
+                            aria-label={`Konfirmasi pembayaran ${item.invoice_id}`}
+                            onClick={() => setPendingInvoice(item.invoice_id)}
+                          >
+                            <Badge variant="outline">PENDING</Badge>
+                          </Button>
+                        ) : (
+                          <Badge variant="default">PAID</Badge>
+                        )}
+                      </td>
+                      <td className="text-muted-foreground p-2 text-xs">
+                        {item.payment_source === 'admin_manual' ? 'Admin manual' : item.payment_source ?? '—'}
+                      </td>
+                      <td className="text-muted-foreground p-2 text-xs">{formatDate(item.expires_at)}</td>
+                      <td className="p-2 text-right">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={detailLoadingInvoice !== null}
+                          onClick={() => showDetails(item)}
+                        >
+                          {detailLoadingInvoice === item.invoice_id
+                            ? <IconLoader2 className="size-4 animate-spin" />
+                            : <IconEye className="size-4" />}
+                          <span className="sr-only sm:not-sr-only sm:ml-1">Detail</span>
+                        </Button>
+                      </td>
                     </tr>
                   ))
                 )}
@@ -250,6 +431,29 @@ export function TransactionsView() {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog open={Boolean(pendingInvoice)} onOpenChange={open => !open && setPendingInvoice(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Konfirmasi pembayaran manual</DialogTitle>
+            <DialogDescription>
+              Pastikan pembayaran {pendingOrder?.payment_method === 'account' ? 'rekening' : 'QRIS'} untuk invoice{' '}
+              <strong>{pendingInvoice}</strong> benar-benar telah diterima sebesar{' '}
+              <strong>{pendingOrder ? money(pendingOrder.amount) : 'nominal yang tercatat'}</strong>.
+              Tindakan ini tercatat dalam audit dan mengirim event webhook.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPendingInvoice(null)}>
+              Batal
+            </Button>
+            <Button onClick={handleMarkPaid} disabled={confirming}>
+              <IconCheck className="size-4" />
+              {confirming ? 'Memproses…' : 'Konfirmasi lunas'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

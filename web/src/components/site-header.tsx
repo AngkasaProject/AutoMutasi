@@ -35,8 +35,7 @@ const pageTitles: Record<string, string> = {
   '/accounts': 'Rekening',
   '/webhooks': 'Webhook',
   '/api-keys': 'API Key',
-  '/documents': 'Document',
-  '/api-docs': 'API Docs & Plugin'
+  '/api-docs': 'API Docs'
 }
 
 export function SiteHeader({

@@ -33,7 +33,8 @@ router.get('/orders', admin, (req, res) => {
   const limit = clampLimit(req.query.limit);
   const offset = Math.max(0, Number(req.query.offset) || 0);
   const rows = db.prepare(
-    `SELECT invoice_id, amount, base_amount, unique_code, status, expires_at, paid_at, payment_source, qris_id, qris_name, created_at
+    `SELECT invoice_id, amount, base_amount, unique_code, payment_method, account_id, account_name, account_bank,
+            status, expires_at, paid_at, payment_source, qris_id, qris_name, created_at
      FROM orders WHERE environment=? ORDER BY created_at DESC LIMIT ? OFFSET ?`
   ).all(req.environment, limit + 1, offset);
   const { rows: page, hasMore } = paginate(rows, limit);

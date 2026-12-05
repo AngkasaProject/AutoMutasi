@@ -26,6 +26,7 @@ app.use('/api/accounts', require('./routes/accounts'));
 app.use('/api/listener-keys', require('./routes/listener-keys'));
 app.use('/api/listener-pairings', require('./routes/listener-pairings'));
 app.use('/api/listener', require('./routes/listeners'));
+app.use('/api/v1/accounts', require('./routes/api-accounts'));
 app.use('/api', require('./routes/stats'));
 app.use('/api', require('./routes/orders'));
 
