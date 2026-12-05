@@ -448,7 +448,7 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
           <DocSection id="order-status" title="Order Status">
             <p>
               Poll status memakai invoice yang sama dengan order. Gunakan interval wajar dan hentikan polling
-              setelah status terminal <code>PAID</code> atau waktu <code>expires_at</code> terlewati.
+              setelah status terminal <code>PAID</code> atau <code>EXPIRED</code>.
             </p>
             <CodeBlock>{`GET ${serverOrigin}/api/v1/orders/INV-2001
 X-API-Key: $QRIS_API_KEY`}</CodeBlock>
@@ -495,8 +495,8 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
 }`}</CodeBlock>
             <p>
               Webhook dikirim ketika order berstatus PAID, baik melalui listener maupun konfirmasi manual admin.
-              Pengiriman saat ini dicatat satu kali tanpa antrean retry otomatis. Periksa Delivery History di menu
-              Webhook dan sediakan polling sebagai fallback.
+              Pengiriman hanya dilakukan satu kali sebagai notifikasi cepat. Periksa Delivery History dan gunakan
+              polling status REST untuk mengetahui status terbaru atau mengganti notifikasi yang terlewat.
             </p>
           </DocSection>
 
@@ -569,6 +569,7 @@ Content-Type: application/json
               <li>Gunakan key Sandbox untuk pengujian dan key Production hanya di server Production.</li>
               <li>Gunakan HTTPS untuk koneksi aplikasi dan endpoint Webhook.</li>
               <li>Validasi signature webhook dari raw body dan deduplikasi event sebelum mengubah status internal aplikasi.</li>
+              <li>Simpan <code>DATA_ENCRYPTION_KEY</code> di secret manager dan cadangkan terpisah dari database.</li>
               <li>Listener dan pencocokan nominal adalah otomasi heuristik; untuk jaminan settlement gunakan API acquirer resmi.</li>
             </ul>
           </DocSection>

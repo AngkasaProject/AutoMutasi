@@ -95,8 +95,8 @@ export function DataTable({ orders: rows, onChanged }: { orders: Order[] | null;
                     </div>
                   </TableCell>
                   <TableCell>
-                    <Badge variant={order.status === 'PAID' ? 'default' : 'outline'}>
-                      {order.status}
+                    <Badge variant={order.status === 'PAID' ? 'default' : order.status === 'EXPIRED' ? 'destructive' : 'outline'}>
+                      {order.status === 'EXPIRED' ? 'KEDALUWARSA' : order.status}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-xs">

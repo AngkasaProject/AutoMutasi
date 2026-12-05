@@ -122,14 +122,11 @@ function SidebarGroup({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 function SidebarGroupLabel({ className, ...props }: React.ComponentProps<'div'>) {
-  const { open } = useSidebar()
-  if (!open) return null
+  const { open, mobileOpen } = useSidebar()
+  if (!open && !mobileOpen) return null
   return (
     <div
-      className={cn(
-        'text-muted-foreground px-2 pt-2 pb-1 text-xs font-medium group-data-[state=collapsed]/sidebar-wrapper:sr-only',
-        className
-      )}
+      className={cn('text-muted-foreground px-2 pt-2 pb-1 text-xs font-medium', className)}
       {...props}
     />
   )
@@ -150,7 +147,8 @@ function SidebarMenuButton({
   children,
   ...props
 }: React.ComponentProps<'button'> & { isActive?: boolean; tooltip?: string }) {
-  const { open } = useSidebar()
+  const { open, mobileOpen } = useSidebar()
+  const expanded = open || mobileOpen
   return (
     <button
       type="button"
@@ -159,7 +157,7 @@ function SidebarMenuButton({
       aria-current={isActive ? 'page' : undefined}
       className={cn(
         'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-ring/50 flex h-9 w-full items-center gap-2 overflow-hidden rounded-md px-2 text-sm font-medium transition-colors focus-visible:ring-[3px] focus-visible:outline-none data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground',
-        !open && 'justify-center px-0',
+        !expanded && 'justify-center px-0',
         className
       )}
       {...props}

@@ -3,6 +3,7 @@ const QRCode = require('qrcode/lib/server');
 const { db } = require('../lib/runtime-context');
 const { hash } = require('../middleware');
 const { getFileStorage } = require('../lib/file-storage');
+const { decryptSensitive } = require('../lib/sensitive-data');
 
 const router = createRouter();
 
@@ -100,7 +101,7 @@ router.get('/:token', async (req, res, next) => {
   if (order.payment_method === 'account') {
     result.account_name = order.account_name;
     result.account_bank = order.account_bank;
-    result.account_number = order.account_number;
+    result.account_number = decryptSensitive(order.account_number);
   } else {
     try {
       result.qr_data_url = await QRCode.toDataURL(order.qris_payload, {

@@ -233,6 +233,7 @@ function runMigrations() {
 function ensureIndexes() {
   db.exec(`
 CREATE INDEX IF NOT EXISTS idx_orders_environment_created ON orders(environment,created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_pending_expiry ON orders(expires_at) WHERE status='PENDING';
 CREATE INDEX IF NOT EXISTS idx_amount_reservations_expiry ON amount_reservations(environment,expires_at);
 CREATE INDEX IF NOT EXISTS idx_mutations_environment_received ON mutations(environment,received_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_qris_profiles_environment_qris_id ON qris_profiles(environment,qris_id);

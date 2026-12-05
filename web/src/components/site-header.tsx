@@ -28,14 +28,15 @@ import {
 } from '@/lib/api'
 
 const pageTitles: Record<string, string> = {
-  '/': 'Ringkasan',
-  '/qris': 'QRIS merchant',
-  '/transactions': 'Transaksi',
-  '/mutations': 'Mutasi masuk',
-  '/accounts': 'Rekening',
-  '/webhooks': 'Webhook',
-  '/api-keys': 'API Key',
-  '/api-docs': 'API Docs'
+  '/dashboard': 'Ringkasan',
+  '/dashboard/qris': 'QRIS merchant',
+  '/dashboard/transactions': 'Transaksi',
+  '/dashboard/mutations': 'Mutasi masuk',
+  '/dashboard/accounts': 'Rekening',
+  '/dashboard/payment-page': 'Payment Page',
+  '/dashboard/webhooks': 'Webhook',
+  '/dashboard/api-keys': 'API Key',
+  '/dashboard/api-docs': 'API Docs'
 }
 
 export function SiteHeader({

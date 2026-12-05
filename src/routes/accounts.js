@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { createRouter } = require('../lib/express-router');
 const { db } = require('../lib/runtime-context');
 const { admin, now } = require('../middleware');
+const { encryptSensitive, decryptSensitive } = require('../lib/sensitive-data');
 
 const router = createRouter();
 
@@ -11,9 +12,13 @@ function maskAccountNumber(value) {
 }
 
 router.get('/', admin, async (req, res) => {
-  res.json(await db.prepare(
+  const accounts = await db.prepare(
     'SELECT id,name,bank,account_number,account_number_masked,active,created_at FROM accounts WHERE environment=? ORDER BY created_at DESC'
-  ).all(req.environment));
+  ).all(req.environment);
+  res.json(accounts.map(account => ({
+    ...account,
+    account_number: decryptSensitive(account.account_number)
+  })));
 });
 
 router.post('/', admin, async (req, res) => {
@@ -35,7 +40,7 @@ router.post('/', admin, async (req, res) => {
   const maskedNumber = account_number_masked?.trim() || (normalizedNumber ? maskAccountNumber(normalizedNumber) : null);
   try {
     await db.prepare('INSERT INTO accounts(id,environment,name,bank,account_number,account_number_masked,active,created_at) VALUES(?,?,?,?,?,?,1,?)')
-      .run(id, req.environment, name.trim(), bank?.trim() || null, normalizedNumber, maskedNumber, now());
+      .run(id, req.environment, name.trim(), bank?.trim() || null, encryptSensitive(normalizedNumber), maskedNumber, now());
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
       return res.status(409).json({ error: 'Nama rekening sudah dipakai pada environment ini' });
@@ -50,8 +55,9 @@ router.post('/', admin, async (req, res) => {
 });
 
 router.patch('/:id', admin, async (req, res) => {
-  const current = await db.prepare('SELECT * FROM accounts WHERE id=? AND environment=?').get(req.params.id, req.environment);
-  if (!current) return res.status(404).json({ error: 'Rekening tidak ditemukan' });
+  const stored = await db.prepare('SELECT * FROM accounts WHERE id=? AND environment=?').get(req.params.id, req.environment);
+  if (!stored) return res.status(404).json({ error: 'Rekening tidak ditemukan' });
+  const current = { ...stored, account_number: decryptSensitive(stored.account_number) };
   const { name, bank, account_number, account_number_masked, active } = req.body || {};
   if (name !== undefined && (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80)) {
     return res.status(400).json({ error: 'Nama rekening tidak valid' });
@@ -76,7 +82,7 @@ router.patch('/:id', admin, async (req, res) => {
     .run(
       name?.trim() || current.name,
       bank?.trim() ?? current.bank,
-      normalizedNumber,
+      encryptSensitive(normalizedNumber),
       maskedNumber,
       active === undefined ? current.active : Number(active),
       current.id,

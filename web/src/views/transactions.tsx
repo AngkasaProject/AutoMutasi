@@ -367,6 +367,20 @@ export function TransactionsView() {
                   Gambar QR belum tersedia.
                 </p>
               )}
+              {order.checkout_url ? (
+                <div className="space-y-2 rounded-lg border p-3">
+                  <p className="text-sm font-medium">Hosted payment page</p>
+                  <code className="block break-all text-xs">{order.checkout_url}</code>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={copyCheckoutUrl}>
+                      <IconCopy className="size-4" /> Salin URL
+                    </Button>
+                    <Button asChild size="sm">
+                      <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Buka di tab baru</a>
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
               <div className="grid grid-cols-2 gap-3 text-sm">
                 {!isAccountOrder ? (
                   <>
@@ -374,20 +388,6 @@ export function TransactionsView() {
                       <p className="text-muted-foreground text-xs">Nama QR</p>
                       <p className="font-medium">{order.qris_name}</p>
                     </div>
-                    {order.checkout_url ? (
-                      <div className="space-y-2 rounded-lg border p-3">
-                        <p className="text-sm font-medium">Hosted payment page</p>
-                        <code className="block break-all text-xs">{order.checkout_url}</code>
-                        <div className="flex flex-wrap gap-2">
-                          <Button type="button" variant="outline" size="sm" onClick={copyCheckoutUrl}>
-                            <IconCopy className="size-4" /> Salin URL
-                          </Button>
-                          <Button asChild size="sm">
-                            <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Buka di tab baru</a>
-                          </Button>
-                        </div>
-                      </div>
-                    ) : null}
                     <div>
                       <p className="text-muted-foreground text-xs">ID QR</p>
                       <p><code className="text-xs">{order.qris_id}</code></p>
@@ -410,8 +410,8 @@ export function TransactionsView() {
                 </div>
                 <div>
                   <p className="text-muted-foreground text-xs">Status</p>
-                  <Badge variant={order.status === 'PAID' ? 'default' : 'outline'}>
-                    {order.status === 'PAID' ? 'Lunas' : 'Menunggu'}
+                  <Badge variant={order.status === 'PAID' ? 'default' : order.status === 'EXPIRED' ? 'destructive' : 'outline'}>
+                    {order.status === 'PAID' ? 'Lunas' : order.status === 'EXPIRED' ? 'Kedaluwarsa' : 'Menunggu'}
                   </Badge>
                 </div>
                 <div>

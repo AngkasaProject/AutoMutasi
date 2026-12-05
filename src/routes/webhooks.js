@@ -2,6 +2,8 @@ const crypto = require('node:crypto');
 const { createRouter } = require('../lib/express-router');
 const { db } = require('../lib/runtime-context');
 const { admin } = require('../middleware');
+const { encryptSensitive } = require('../lib/sensitive-data');
+const { validateWebhookUrl } = require('../lib/webhooks');
 
 const router = createRouter();
 
@@ -12,12 +14,15 @@ router.get('/', admin, async (req, res) => res.json(
 router.post('/', admin, async (req, res) => {
   const { url, secret } = req.body || {};
   let parsed;
-  try { parsed = new URL(url); } catch { return res.status(400).json({ error: 'URL tidak valid' }); }
-  if (!['https:'].includes(parsed.protocol) || typeof secret !== 'string' || secret.length < 16) {
+  try { parsed = validateWebhookUrl(url); } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  if (typeof secret !== 'string' || secret.length < 16) {
     return res.status(400).json({ error: 'Webhook wajib memakai HTTPS dan secret minimal 16 karakter' });
   }
   const id = crypto.randomUUID();
-  await db.prepare('INSERT INTO webhook_configs(id,url,secret,environment) VALUES(?,?,?,?)').run(id, parsed.toString(), secret, req.environment);
+  await db.prepare('INSERT INTO webhook_configs(id,url,secret,environment) VALUES(?,?,?,?)')
+    .run(id, parsed.toString(), encryptSensitive(secret), req.environment);
   res.status(201).json({ id, url: parsed.toString(), active: true });
 });
 

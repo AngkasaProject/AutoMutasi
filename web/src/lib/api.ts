@@ -31,7 +31,7 @@ export interface Order {
   account_id: string | null
   account_name: string | null
   account_bank: string | null
-  status: 'PENDING' | 'PAID'
+  status: 'PENDING' | 'PAID' | 'EXPIRED'
   expires_at: string
   paid_at: string | null
   payment_source: string | null

@@ -5,23 +5,21 @@ Dashboard self-hosted yang mengambil alur QRISly sebagai referensi: kelola paylo
 ## Jalankan
 
 1. Gunakan Node.js 20+ dan `npm install`.
-2. Salin `.env.example` sebagai `.env`, lalu set `BOOTSTRAP_ADMIN_USERNAME` dan `BOOTSTRAP_ADMIN_PASSWORD` (minimal 8 karakter). Listener API Key per environment dapat dibuat dari dashboard; variabel `LISTENER_API_KEY_SANDBOX` dan `LISTENER_API_KEY_PRODUCTION` hanya fallback opsional. Isi `STATIC_QRIS` bila ingin membuat profil QRIS Sandbox pertama otomatis.
+2. Salin `.env.example` sebagai `.env`, lalu set `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD` (minimal 8 karakter), dan `DATA_ENCRYPTION_KEY`. Buat kunci dengan perintah pada bagian konfigurasi di bawah. Listener API Key per environment dapat dibuat dari dashboard; variabel `LISTENER_API_KEY_SANDBOX` dan `LISTENER_API_KEY_PRODUCTION` hanya fallback opsional. Isi `STATIC_QRIS` bila ingin membuat profil QRIS Sandbox pertama otomatis.
 3. Jalankan `npm start`, buka `http://localhost:3000` untuk landing page atau `http://localhost:3000/#/login` untuk masuk memakai kredensial bootstrap.
 
 Dashboard frontend berada di `web/` dan dibangun menjadi aset statis di `public/` dengan `npm run build:web`. Jalankan build setelah mengubah frontend sebelum menjalankan `npm start` atau deploy ke Workers.
 
 Bootstrap admin dibuat saat database belum memiliki admin. Mengubah nilai bootstrap di `.env` setelahnya tidak mengganti akun yang tersimpan di SQLite. Database dibuat otomatis sesuai `DATABASE_FILE`.
 
-### Docker di VPS dengan Cloudflare Tunnel
+### Docker di VPS
 
-Image membangun aset dashboard saat build dan menjalankan proses sebagai user non-root. SQLite disimpan di named volume `gateway-data`. Aplikasi tidak memublikasikan port ke host; `cloudflared` menghubungkan container ke Cloudflare melalui tunnel keluar. Token tunnel hanya diberikan ke container `cloudflared`, bukan ke aplikasi.
+Image membangun aset dashboard saat build dan menjalankan proses sebagai user non-root. SQLite disimpan di named volume `gateway-data`. Compose memublikasikan port container `3000` sebagai port host `3005`.
 
 1. Pastikan Docker Compose aktif di VPS.
-2. Buat Cloudflare Tunnel di dashboard Cloudflare dan salin token tunnel.
-3. Salin `.env.example` menjadi `.env`, lalu set `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD` yang unik, dan `CLOUDFLARE_TUNNEL_TOKEN`. Untuk hosted checkout, set `PUBLIC_BASE_URL` ke origin HTTPS publik gateway.
-4. Jalankan `docker compose up -d --build`.
-5. Di pengaturan tunnel Cloudflare, tambahkan Public Hostname untuk domain Anda dengan service `http://qris-gateway:3000`. Container tunnel dan aplikasi sudah berada di jaringan Compose yang sama.
-6. Jangan membuka port aplikasi `3000` langsung ke internet. Jika menerapkan Cloudflare Access, pastikan aturan akses tetap mengizinkan klien API dan listener Android yang perlu menjangkau endpoint aplikasi.
+2. Salin `.env.example` menjadi `.env`, lalu isi kredensial bootstrap dan `DATA_ENCRYPTION_KEY`. Untuk hosted checkout, isi `PUBLIC_BASE_URL` dengan origin HTTPS publik gateway.
+3. Jalankan `docker compose up -d --build`.
+4. Untuk akses publik, arahkan reverse proxy HTTPS Anda ke `http://127.0.0.1:3005` dan batasi port host `3005` di firewall agar klien mengakses gateway melalui HTTPS. Gunakan origin HTTPS gateway yang sama pada `PUBLIC_BASE_URL`.
 
 Listener Android native di `android/` adalah satu-satunya jalur penerimaan mutasi. Buat Listener API Key dari dashboard (Developer → API Key, pilih environment yang sama), lalu isi URL HTTPS server dan key tersebut di aplikasi. Endpoint mutasi: `POST /api/listener/{environment}/mutations`; cek koneksi: `GET /api/listener/{environment}/health`. Key dikirim sebagai `Authorization: Bearer <listener-key>`.
 
@@ -50,11 +48,12 @@ Persiapan sekali untuk akun Cloudflare:
 
 2. Salin `database_id` dari output D1 ke `wrangler.toml`. Pastikan nama bucket pada config sama dengan bucket R2 yang dibuat.
 3. Isi `PUBLIC_BASE_URL` sebagai Worker variable/secret dengan origin HTTPS Worker yang akan dipakai untuk hosted checkout. Jangan tambahkan path atau trailing route.
-4. Simpan `BOOTSTRAP_ADMIN_USERNAME` dan `BOOTSTRAP_ADMIN_PASSWORD` sebagai Worker secrets:
+4. Simpan `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD`, dan `DATA_ENCRYPTION_KEY` sebagai Worker secrets:
 
    ```sh
    npx wrangler secret put BOOTSTRAP_ADMIN_USERNAME
    npx wrangler secret put BOOTSTRAP_ADMIN_PASSWORD
+   npx wrangler secret put DATA_ENCRYPTION_KEY
    ```
 
    Pada database D1 kosong, Worker membuat akun admin pertama dari secrets tersebut saat menerima request. Mengubah secret setelah akun terbentuk tidak mengganti password di database.
@@ -202,13 +201,13 @@ Jika URL hilang atau terkompromi, rotasi link dengan endpoint `POST /api/v1/orde
 
 ### Polling dan error
 
-Ambil status dengan `GET /api/v1/orders/{invoice_id}` menggunakan key yang sama. Respons memuat status (`PENDING` atau `PAID`), waktu kedaluwarsa/pelunasan, sumber pembayaran, dan snapshot rekening untuk order transfer. `invoice_id` unik pada setiap environment.
+Ambil status dengan `GET /api/v1/orders/{invoice_id}` menggunakan key yang sama. Respons memuat status (`PENDING`, `PAID`, atau `EXPIRED`), waktu kedaluwarsa/pelunasan, sumber pembayaran, dan snapshot rekening untuk order transfer. Status berubah menjadi `EXPIRED` saat order kedaluwarsa; order tersebut tidak dapat dikonfirmasi lunas melalui listener maupun admin. `invoice_id` unik pada setiap environment.
 
 Error REST berbentuk JSON `{ "error": "..." }`. HTTP 400 berarti input, metode checkout, atau `return_url` tidak valid/tidak diizinkan; 401 API Key tidak valid, 404 resource tidak ditemukan/aktif, 409 invoice/nominal bentrok atau link tidak dapat dirotasi, 413 body terlalu besar, 422 konfigurasi QRIS/rekening tidak valid, 503 QRIS atau konfigurasi `PUBLIC_BASE_URL` belum tersedia, dan 500 kegagalan server. Gunakan pesan `error` untuk diagnosis dan jangan menganggap timeout sebagai pembayaran berhasil.
 
 ## Webhook
 
-Daftarkan URL HTTPS dan secret minimal 16 karakter pada lingkungan yang sesuai. Saat order dikonfirmasi lunas, endpoint menerima JSON event `payment.succeeded`, header `x-event-id` dan `x-signature`. Body event memuat `environment`, `payment_method`, detail QRIS atau rekening tujuan, `payment_source`, dan `verification_method` (`android_listener` atau `admin_manual`). Signature adalah HMAC-SHA256 dari body JSON. Gunakan event ID untuk deduplikasi. Versi ini mencatat hasil sekali kirim; retry queue belum diterapkan.
+Daftarkan URL HTTPS publik dan secret minimal 16 karakter pada lingkungan yang sesuai. Alamat lokal/IP privat dan redirect tidak diterima. Saat order dikonfirmasi lunas, endpoint menerima JSON event `payment.succeeded`, header `x-event-id` dan `x-signature`. Body event memuat `environment`, `payment_method`, detail QRIS atau rekening tujuan, `payment_source`, dan `verification_method` (`android_listener` atau `admin_manual`). Signature adalah HMAC-SHA256 dari body JSON. Gunakan event ID untuk deduplikasi. Webhook dikirim satu kali sebagai notifikasi cepat; cek status REST secara berkala untuk rekonsiliasi karena retry otomatis tidak dilakukan.
 
 ## Android listener dan pencocokan
 
@@ -245,5 +244,5 @@ Tombol simulasi pembayaran sintetis tersedia di aplikasi Android hanya saat Sand
 - `LISTENER_API_KEY`: alias legacy opsional untuk fallback key Sandbox.
 - `STATIC_QRIS`: payload QRIS statis opsional untuk membuat profil awal Sandbox.
 - `ORDER_TTL_MINUTES`: masa berlaku transaksi (maksimum 24 jam).
-- `CLOUDFLARE_TUNNEL_TOKEN`: token Cloudflare Tunnel yang diperlukan untuk menjalankan service tunnel di Docker Compose.
+- `DATA_ENCRYPTION_KEY`: kunci 32-byte dalam 64 karakter hex untuk mengenkripsi nomor rekening dan secret webhook di database. Buat dengan `node -p "require('node:crypto').randomBytes(32).toString('hex')"` dan simpan backup kunci secara terpisah. Data lama dienkripsi otomatis saat aplikasi mulai; kehilangan atau mengganti kunci tanpa re-enkripsi membuat data tersebut tidak dapat dibaca.
 

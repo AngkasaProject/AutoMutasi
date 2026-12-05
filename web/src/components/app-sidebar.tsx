@@ -6,7 +6,8 @@ import {
   IconWebhook,
   IconKey,
   IconCode,
-  IconBuildingBank
+  IconBuildingBank,
+  IconPalette
 } from '@tabler/icons-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
@@ -35,27 +36,34 @@ interface NavItem {
 
 const groups: { label: string; items: NavItem[] }[] = [
   {
-    label: 'QRIS',
+    label: 'Utama',
     items: [
-      { id: 'overview', label: 'Ringkasan', path: '/dashboard', icon: <IconLayoutDashboard /> },
-      { id: 'qris', label: 'QRIS merchant', path: '/dashboard/qris', icon: <IconQrcode /> },
-      { id: 'accounts', label: 'Rekening', path: '/dashboard/accounts', icon: <IconBuildingBank /> },
-      { id: 'transactions', label: 'Transaksi', path: '/dashboard/transactions', icon: <IconReceipt2 /> },
-      { id: 'mutations', label: 'Mutasi masuk', path: '/dashboard/mutations', icon: <IconArrowsUpDown /> }
+      { id: 'overview', label: 'Ringkasan', path: '/dashboard', icon: <IconLayoutDashboard /> }
     ]
   },
   {
-    label: 'Developer',
+    label: 'Pembayaran',
     items: [
-      { id: 'webhooks', label: 'Webhook', path: '/dashboard/webhooks', icon: <IconWebhook /> },
+      { id: 'qris', label: 'QRIS merchant', path: '/dashboard/qris', icon: <IconQrcode /> },
+      { id: 'accounts', label: 'Rekening', path: '/dashboard/accounts', icon: <IconBuildingBank /> },
+      { id: 'transactions', label: 'Transaksi', path: '/dashboard/transactions', icon: <IconReceipt2 /> },
+      { id: 'mutations', label: 'Mutasi masuk', path: '/dashboard/mutations', icon: <IconArrowsUpDown /> },
+      { id: 'payment-page', label: 'Payment Page', path: '/dashboard/payment-page', icon: <IconPalette /> }
+    ]
+  },
+  {
+    label: 'Integrasi',
+    items: [
       { id: 'api-keys', label: 'API Key', path: '/dashboard/api-keys', icon: <IconKey /> },
+      { id: 'webhooks', label: 'Webhook', path: '/dashboard/webhooks', icon: <IconWebhook /> },
       { id: 'api-docs', label: 'API Docs', path: '/dashboard/api-docs', icon: <IconCode /> }
     ]
   }
 ]
 
 export function AppSidebar({ username, onLogout }: { username: string; onLogout: () => void }) {
-  const { open } = useSidebar()
+  const { open, mobileOpen, setMobileOpen } = useSidebar()
+  const expanded = open || mobileOpen
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -66,7 +74,7 @@ export function AppSidebar({ username, onLogout }: { username: string; onLogout:
           <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
             Q
           </div>
-          {open ? (
+          {expanded ? (
             <div className="flex flex-col">
               <span className="text-sm font-semibold leading-none">QRIS Gateway</span>
               <span className="text-muted-foreground text-[10px]">Ruang operasional</span>
@@ -87,10 +95,13 @@ export function AppSidebar({ username, onLogout }: { username: string; onLogout:
                     <SidebarMenuButton
                       isActive={active}
                       tooltip={item.label}
-                      onClick={() => navigate(item.path)}
+                      onClick={() => {
+                        navigate(item.path)
+                        setMobileOpen(false)
+                      }}
                     >
                       {item.icon}
-                      {open ? <span className="truncate">{item.label}</span> : null}
+                      {expanded ? <span className="truncate">{item.label}</span> : null}
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )
@@ -101,13 +112,13 @@ export function AppSidebar({ username, onLogout }: { username: string; onLogout:
       </SidebarContent>
       <SidebarFooter>
         <Separator className="mb-2" />
-        <div className={`flex items-center gap-2 ${!open ? 'justify-center' : ''}`}>
+        <div className={`flex items-center gap-2 ${!expanded ? 'justify-center' : ''}`}>
           <Avatar className="size-7">
             <AvatarFallback className="text-[10px]">
               {username.slice(0, 2).toUpperCase()}
             </AvatarFallback>
           </Avatar>
-          {open ? (
+          {expanded ? (
             <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
               <span className="text-muted-foreground truncate text-xs">{username}</span>
               <Button variant="ghost" size="sm" onClick={onLogout} className="h-7 px-2 text-xs">

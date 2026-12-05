@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { IconPlus, IconTrash, IconCopy } from '@tabler/icons-react'
 
@@ -14,26 +14,16 @@ import {
   TableHeader,
   TableRow
 } from '@/components/ui/table'
-import { api, getEnvironment, type ApiKey, type CheckoutBranding, type CheckoutReturnOrigin, type ListenerKey } from '@/lib/api'
+import { api, getEnvironment, type ApiKey, type CheckoutReturnOrigin, type ListenerKey } from '@/lib/api'
 import { useQuery } from '@/hooks/use-query'
 
 const formatDate = (value: string) =>
   value ? new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
 
-function imageDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('File logo tidak dapat dibaca.'))
-    reader.onerror = () => reject(new Error('File logo tidak dapat dibaca.'))
-    reader.readAsDataURL(file)
-  })
-}
-
 export function ApiKeysView() {
   const apiKeysQuery = useQuery<ApiKey[]>(() => api.apiKeys(), [], 15000)
   const listenerKeysQuery = useQuery<ListenerKey[]>(() => api.listenerKeys(), [], 15000)
   const returnOriginsQuery = useQuery<CheckoutReturnOrigin[]>(() => api.checkoutReturnOrigins(), [], 15000)
-  const brandingQuery = useQuery<CheckoutBranding>(() => api.checkoutBranding())
   const refresh = () => {
     apiKeysQuery.refresh()
     listenerKeysQuery.refresh()
@@ -43,19 +33,11 @@ export function ApiKeysView() {
   const [listenerKeyName, setListenerKeyName] = useState('')
   const [returnOrigin, setReturnOrigin] = useState('')
   const [pairingName, setPairingName] = useState('')
-  const [merchantName, setMerchantName] = useState('')
-  const [accentColor, setAccentColor] = useState('#0f172a')
-  const [brandingBusy, setBrandingBusy] = useState(false)
   const [newApiKey, setNewApiKey] = useState('')
   const [newListenerKey, setNewListenerKey] = useState('')
   const [pairing, setPairing] = useState<Awaited<ReturnType<typeof api.createListenerPairing>> | null>(null)
   const origin = window.location.origin
   const environment = getEnvironment()
-  useEffect(() => {
-    if (!brandingQuery.data) return
-    setMerchantName(brandingQuery.data.merchant_name)
-    setAccentColor(brandingQuery.data.accent_color)
-  }, [brandingQuery.data])
   const endpointGroups = [
     {
       title: 'REST API',
@@ -166,56 +148,6 @@ export function ApiKeysView() {
       returnOriginsQuery.refresh()
     } catch (error) {
       toast.error(`Origin gagal dihapus: ${(error as Error).message}`)
-    }
-  }
-
-  const handleSaveBranding = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setBrandingBusy(true)
-    try {
-      await api.updateCheckoutBranding({ merchant_name: merchantName, accent_color: accentColor })
-      brandingQuery.refresh()
-      toast.success('Brand checkout berhasil disimpan.')
-    } catch (error) {
-      toast.error(`Pengaturan brand gagal disimpan: ${(error as Error).message}`)
-    } finally {
-      setBrandingBusy(false)
-    }
-  }
-
-  const handleUploadLogo = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0]
-    event.currentTarget.value = ''
-    if (!file) return
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 1024 * 1024) {
-      toast.error('Logo harus PNG, JPG, atau WebP dan maksimum 1 MB.')
-      return
-    }
-    setBrandingBusy(true)
-    try {
-      const result = await api.uploadCheckoutLogo(await imageDataUrl(file))
-      brandingQuery.refresh()
-      if (result.cleanup_warning) toast.warning(result.cleanup_warning)
-      else toast.success('Logo checkout berhasil diperbarui.')
-    } catch (error) {
-      toast.error(`Logo gagal diunggah: ${(error as Error).message}`)
-    } finally {
-      setBrandingBusy(false)
-    }
-  }
-
-  const handleDeleteLogo = async () => {
-    if (!window.confirm('Hapus logo dari hosted checkout?')) return
-    setBrandingBusy(true)
-    try {
-      const result = await api.deleteCheckoutLogo()
-      brandingQuery.refresh()
-      if (result.cleanup_warning) toast.warning(result.cleanup_warning)
-      else toast.success('Logo checkout dihapus.')
-    } catch (error) {
-      toast.error(`Logo gagal dihapus: ${(error as Error).message}`)
-    } finally {
-      setBrandingBusy(false)
     }
   }
 
@@ -376,65 +308,6 @@ export function ApiKeysView() {
               </TableBody>
             </Table>
           </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Brand hosted checkout</CardTitle>
-          <CardDescription>
-            Satu profil untuk environment {environment}. Informasi nominal, status, QRIS, dan rekening tetap ditentukan oleh order.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {brandingQuery.error ? <p role="alert" className="text-destructive text-sm">Gagal memuat branding: {brandingQuery.error}</p> : null}
-          <form onSubmit={handleSaveBranding} className="grid gap-4 sm:grid-cols-[1fr_auto]">
-            <div className="space-y-2">
-              <Label htmlFor="checkoutMerchantName">Nama merchant</Label>
-              <Input
-                id="checkoutMerchantName"
-                value={merchantName}
-                onChange={event => setMerchantName(event.target.value)}
-                minLength={2}
-                maxLength={80}
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="checkoutAccentColor">Warna brand</Label>
-              <Input
-                id="checkoutAccentColor"
-                type="color"
-                className="w-20 p-1"
-                value={accentColor}
-                onChange={event => setAccentColor(event.target.value)}
-              />
-            </div>
-            <div className="flex items-center gap-3 sm:col-span-2">
-              {brandingQuery.data?.logo_url ? (
-                <img src={brandingQuery.data.logo_url} alt="Logo merchant" className="size-12 rounded border object-contain p-1" />
-              ) : null}
-              <div className="min-w-0 flex-1 space-y-1">
-                <Label htmlFor="checkoutBrandLogo">Logo merchant</Label>
-                <Input
-                  id="checkoutBrandLogo"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  disabled={brandingBusy}
-                  onChange={event => void handleUploadLogo(event)}
-                />
-                <p className="text-muted-foreground text-xs">PNG, JPG, atau WebP; maksimum 1 MB. SVG/HTML tidak diterima.</p>
-              </div>
-              {brandingQuery.data?.logo_url ? (
-                <Button type="button" variant="outline" disabled={brandingBusy} onClick={() => void handleDeleteLogo()}>
-                  <IconTrash className="size-4" /> Hapus logo
-                </Button>
-              ) : null}
-            </div>
-            <div className="sm:col-span-2">
-              <Button type="submit" disabled={brandingBusy || brandingQuery.loading}>Simpan branding</Button>
-            </div>
-          </form>
         </CardContent>
       </Card>
 

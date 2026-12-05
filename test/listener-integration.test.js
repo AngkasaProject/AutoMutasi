@@ -57,6 +57,7 @@ test('listener keys, unique amount reservations and payment source work end-to-e
       DATABASE_FILE: path.join(tempDir, 'gateway.sqlite'),
       UPLOADS_DIR: path.join(tempDir, 'uploads'),
       PUBLIC_BASE_URL: 'https://gateway.example.test',
+      DATA_ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex'),
       BOOTSTRAP_ADMIN_USERNAME: 'integration-admin',
       BOOTSTRAP_ADMIN_PASSWORD: adminPassword,
       STATIC_QRIS: '',
@@ -252,6 +253,10 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(account.active, true);
   assert.equal(account.account_number, '1234567890');
   assert.equal(account.account_number_masked, '****7890');
+  const encryptedAccountDb = new Database(path.join(tempDir, 'gateway.sqlite'), { readonly: true });
+  const storedAccountNumber = encryptedAccountDb.prepare('SELECT account_number FROM accounts WHERE id=?').get(account.id).account_number;
+  assert.match(storedAccountNumber, /^enc:v1:/);
+  encryptedAccountDb.close();
 
   const duplicateAccount = await fetch(`${baseUrl}/api/accounts`, {
     method: 'POST',
@@ -262,6 +267,7 @@ test('listener keys, unique amount reservations and payment source work end-to-e
 
   const accountsList = await (await fetch(`${baseUrl}/api/accounts`, { headers: adminHeaders('sandbox') })).json();
   assert.equal(accountsList.length, 1);
+  assert.equal(accountsList[0].account_number, '1234567890');
   assert.equal((await fetch(`${baseUrl}/api/accounts`, { headers: adminHeaders('production') }).then(r => r.json())).length, 0);
   const listenerAccountsResponse = await fetch(`${baseUrl}/api/listener/sandbox/accounts`, {
     headers: { authorization: `Bearer ${sandboxKey.key}` }
@@ -428,6 +434,33 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(apiKeyResponse.status, 201);
   const apiKey = await apiKeyResponse.json();
   const apiHeaders = { 'x-api-key': apiKey.key };
+  const webhookResponse = await fetch(`${baseUrl}/api/webhooks`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({
+      url: 'https://hooks.example.com/payment',
+      secret: 'webhook-secret-for-encryption-test'
+    })
+  });
+  assert.equal(webhookResponse.status, 201);
+  const webhook = await webhookResponse.json();
+  const encryptedWebhookDb = new Database(path.join(tempDir, 'gateway.sqlite'), { readonly: true });
+  const storedWebhookSecret = encryptedWebhookDb.prepare('SELECT secret FROM webhook_configs WHERE id=?')
+    .get(webhook.id).secret;
+  assert.match(storedWebhookSecret, /^enc:v1:/);
+  encryptedWebhookDb.close();
+  assert.equal((await fetch(`${baseUrl}/api/webhooks`, { headers: adminHeaders('sandbox') })
+    .then(response => response.json()))[0].url, 'https://hooks.example.com/payment');
+  assert.equal((await fetch(`${baseUrl}/api/webhooks`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ url: 'https://127.0.0.1/payment', secret: 's'.repeat(32) })
+  })).status, 400);
+  assert.equal((await fetch(`${baseUrl}/api/webhooks/${webhook.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ active: false })
+  })).status, 200);
   const returnOrigin = 'https://shop.example.test';
   const returnOriginResponse = await fetch(`${baseUrl}/api/checkout-return-origins`, {
     method: 'POST',
@@ -546,6 +579,11 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(publicAccountOrder.account_number, '1234567890');
   assert.equal(publicAccountOrder.unique_code, 0);
   assert.equal(publicAccountOrder.qr_data_url, null);
+  const encryptedOrderDb = new Database(path.join(tempDir, 'gateway.sqlite'), { readonly: true });
+  const storedOrderAccountNumber = encryptedOrderDb.prepare('SELECT account_number FROM orders WHERE id=?')
+    .get(publicAccountOrder.id).account_number;
+  assert.match(storedOrderAccountNumber, /^enc:v1:/);
+  encryptedOrderDb.close();
   const rejectedHostedOrder = await fetch(`${baseUrl}/api/v1/orders`, {
     method: 'POST',
     headers: { ...apiHeaders, 'content-type': 'application/json' },
@@ -689,6 +727,26 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const expiredCheckout = await expiredCheckoutResponse.json();
   assert.equal(expiredCheckout.status, 'EXPIRED');
   assert.equal('account_number' in expiredCheckout, false);
+  const expiredOrderStatus = await fetch(`${baseUrl}/api/v1/orders/${expiredHostedOrder.invoice_id}`, {
+    headers: apiHeaders
+  });
+  assert.equal((await expiredOrderStatus.json()).status, 'EXPIRED');
+  const expiredManualConfirmation = await fetch(`${baseUrl}/api/orders/${expiredHostedOrder.invoice_id}/mark-paid`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox')
+  });
+  assert.equal(expiredManualConfirmation.status, 409);
+  const expiredListenerMutation = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      reference: 'late-expired-payment',
+      amount: expiredHostedOrder.amount,
+      source: 'BCA',
+      account_id: account.id
+    })
+  });
+  assert.equal((await expiredListenerMutation.json()).matched, false);
   assert.equal((await fetch(
     `${baseUrl}/api/v1/orders/${expiredHostedOrder.invoice_id}/checkout-link`,
     { method: 'POST', headers: apiHeaders, body: '{}' }

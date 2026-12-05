@@ -5,6 +5,7 @@ const { serveStatic } = require('@hono/node-server/serve-static');
 const { backfillQrisIds, normalizeActiveProfiles } = require('./lib/qris');
 const { bootstrapAdmin, bootstrapStaticQris } = require('./lib/bootstrap');
 const { setDefaultRuntime } = require('./lib/runtime-context');
+const { migrateSensitiveData } = require('./lib/sensitive-data');
 const { createLocalStorage } = require('./lib/local-file-storage');
 const database = require('./db');
 const { createHttpApp } = require('./http-app');
@@ -12,6 +13,7 @@ const { createHttpApp } = require('./http-app');
 async function createApp() {
   setDefaultRuntime({ database: database.db, fileStorage: createLocalStorage() });
   database.runMigrations();
+  await migrateSensitiveData();
   await backfillQrisIds();
   await normalizeActiveProfiles();
   database.ensureIndexes();

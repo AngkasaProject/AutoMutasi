@@ -5,6 +5,7 @@ const { db, getConfig } = require('../lib/runtime-context');
 const { admin, requireApiKey, requireApiPaymentMethod, now, parseAmount } = require('../middleware');
 const { reserveUniqueAmount } = require('../lib/reservations');
 const { dispatchWebhooks } = require('../lib/webhooks');
+const { encryptSensitive, decryptSensitive } = require('../lib/sensitive-data');
 const { buildDynamicQrisPayload, QrisPayloadError } = require('../qris-payload');
 const { UniqueAmountAllocationError } = require('../unique-amount');
 const {
@@ -65,6 +66,7 @@ async function createOrder(req, res, next) {
       account = await db.prepare(`SELECT id,name,bank,account_number FROM accounts
         WHERE id=? AND environment=? AND active=1`).get(accountId, environment);
       if (!account) return res.status(404).json({ error: 'Rekening aktif tidak ditemukan pada environment ini' });
+      account.account_number = decryptSensitive(account.account_number);
       if (!account.account_number) return res.status(422).json({ error: 'Nomor rekening lengkap belum diatur' });
     } else {
       const hasCustomCode = Object.prototype.hasOwnProperty.call(req.body || {}, 'unique_code');
@@ -124,7 +126,7 @@ async function createOrder(req, res, next) {
       qris_payload,status,expires_at,created_at,environment,qris_id,qris_name,checkout_return_url)`;
     const orderValues = [
       order.id, order.invoice_id, order.amount, order.base_amount, order.unique_code, order.payment_method,
-      order.account_id, order.account_name, order.account_bank, order.account_number, order.qris_payload,
+      order.account_id, order.account_name, order.account_bank, encryptSensitive(order.account_number), order.qris_payload,
       order.status, order.expires_at, order.created_at, order.environment, order.qris_id, order.qris_name,
       order.checkout_return_url, reservation?.id || null, reservation?.id || null
     ];
@@ -205,12 +207,15 @@ router.post('/orders/:invoice_id/mark-paid', admin, async (req, res) => {
   const environment = req.environment;
   const order = await db.prepare('SELECT * FROM orders WHERE invoice_id=? AND environment=?').get(req.params.invoice_id, environment);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan' });
+  if (order.status === 'EXPIRED' || Date.parse(order.expires_at) <= Date.now()) {
+    return res.status(409).json({ error: 'Order kedaluwarsa; konfirmasi lunas tidak diizinkan' });
+  }
   if (order.status !== 'PENDING') return res.status(409).json({ error: 'Order ini bukan lagi berstatus menunggu pembayaran' });
   const paidAt = now();
   const results = await db.batch([
     {
-      sql: "UPDATE orders SET status='PAID',paid_at=?,payment_source='admin_manual' WHERE id=? AND environment=? AND status='PENDING'",
-      values: [paidAt, order.id, environment]
+      sql: "UPDATE orders SET status='PAID',paid_at=?,payment_source='admin_manual' WHERE id=? AND environment=? AND status='PENDING' AND expires_at>?",
+      values: [paidAt, order.id, environment, paidAt]
     },
     { sql: 'DELETE FROM amount_reservations WHERE order_id=?', values: [order.id] },
     {
@@ -253,7 +258,7 @@ router.get('/orders/:invoice_id', admin, async (req, res, next) => {
       ? await QRCode.toDataURL(row.qris_payload, { errorCorrectionLevel: 'M', margin: 4, width: 512 })
       : null;
     const { qris_payload, ...details } = row;
-    res.json({ ...details, qr_data_url: qr });
+    res.json({ ...details, account_number: decryptSensitive(details.account_number), qr_data_url: qr });
   } catch (error) {
     next(error);
   }
@@ -262,7 +267,7 @@ router.get('/orders/:invoice_id', admin, async (req, res, next) => {
 router.get('/v1/orders/:invoice_id', requireApiKey, async (req, res) => {
   const row = await db.prepare(`SELECT ${API_ORDER_COLUMNS} FROM orders WHERE invoice_id=? AND environment=?`).get(req.params.invoice_id, req.environment);
   if (!row) return res.status(404).json({ error: 'Order tidak ditemukan' });
-  res.json(row);
+  res.json({ ...row, account_number: decryptSensitive(row.account_number) });
 });
 
 module.exports = router;

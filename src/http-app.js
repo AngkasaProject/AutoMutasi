@@ -1,8 +1,13 @@
 const { Hono } = require('hono');
+const { expirePendingOrders } = require('./lib/order-expiration');
 
 function createHttpApp() {
   const app = new Hono();
 
+  app.use('/api/*', async (_context, next) => {
+    await expirePendingOrders();
+    await next();
+  });
   app.get('/api/health', context => context.json({ status: 'ok' }));
   app.route('/api/auth', require('./routes/auth'));
   app.route('/api/dashboard', require('./routes/dashboard'));
