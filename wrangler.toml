@@ -1,0 +1,22 @@
+name = "qris-gateway"
+main = "src/worker.js"
+compatibility_date = "2025-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+PUBLIC_BASE_URL = "https://qris-gateway.yogasapputra123.workers.dev"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "qris-gateway"
+database_id = "759749e4-caad-4e1c-ade5-2132d10bf95f"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "qris-gateway-assets"

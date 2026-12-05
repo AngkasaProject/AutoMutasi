@@ -12,7 +12,8 @@ const navigation = [
       { id: 'authentication', label: 'Authentication' },
       { id: 'flow', label: 'Flow Overview' },
       { id: 'setup', label: 'Setup' },
-      { id: 'amounts', label: 'Amount and Unique Code' }
+      { id: 'amounts', label: 'Amount and Unique Code' },
+      { id: 'checkout-modes', label: 'Direct vs Hosted Checkout' }
     ]
   },
   {
@@ -21,6 +22,7 @@ const navigation = [
       { id: 'endpoints', label: 'Available Endpoints' },
       { id: 'accounts', label: 'Available Accounts' },
       { id: 'create-order', label: 'Create Order' },
+      { id: 'hosted-checkout', label: 'Hosted Payment Page' },
       { id: 'qris-image', label: 'QRIS Image' },
       { id: 'order-status', label: 'Order Status' }
     ]
@@ -50,6 +52,11 @@ const accountRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
   --header "Content-Type: application/json" \\
   --header "X-API-Key: $QRIS_API_KEY" \\
   --data '{"invoice_id":"INV-2002","amount":75000,"payment_method":"account","account_id":"ACCOUNT_ID"}'`
+
+const hostedRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
+  --header "Content-Type: application/json" \\
+  --header "X-API-Key: $QRIS_API_KEY" \\
+  --data '{"invoice_id":"INV-2003","amount":75000,"payment_method":"account","account_id":"ACCOUNT_ID","checkout_mode":"hosted","return_url":"https://shop.example/checkout/complete"}'`
 
 const webhookVerification = `const { createHmac, timingSafeEqual } = require('node:crypto')
 
@@ -97,6 +104,9 @@ const errors = [
   { id: 'invalid-qris-id', status: '400', when: 'qris_id tidak berisi empat digit', action: 'Kirim ID profil QRIS empat digit yang aktif pada environment key.' },
   { id: 'invalid-unique-code', status: '400', when: 'unique_code atau nominal dasar tidak valid', action: 'Gunakan unique_code integer 1-999 dan nominal yang aman untuk penambahan kode.' },
   { id: 'invalid-account', status: '400', when: 'account_id transfer tidak ada atau formatnya salah', action: 'Ambil ID dari GET /api/v1/accounts dan kirim pada order transfer.' },
+  { id: 'invalid-return-url', status: '400', when: 'checkout_mode tidak valid atau origin return_url belum diizinkan', action: 'Gunakan embedded atau hosted dan daftarkan origin HTTPS di API Key untuk environment terkait.' },
+  { id: 'checkout-link-conflict', status: '409', when: 'Link order bukan hosted, sudah lunas, atau sudah kedaluwarsa', action: 'Rotasi hanya tersedia untuk order hosted yang masih pending dan belum kedaluwarsa.' },
+  { id: 'checkout-url-config', status: '503', when: 'PUBLIC_BASE_URL belum diatur untuk hosted checkout', action: 'Atur PUBLIC_BASE_URL ke origin gateway yang dapat diakses pelanggan; gunakan HTTPS di production.' },
   { id: 'invalid-json', status: '400', when: 'Body bukan JSON valid', action: 'Kirim JSON valid dengan Content-Type: application/json.' },
   { id: 'unauthorized', status: '401', when: 'API Key tidak ada atau tidak valid', action: 'Kirim X-API-Key yang aktif dan gunakan key untuk environment yang benar.' },
   { id: 'not-found', status: '404', when: 'QRIS, rekening aktif, atau invoice tidak ditemukan', action: 'Periksa ID dan pastikan resource berada di environment API Key.' },
@@ -216,7 +226,7 @@ export function ApiDocsView() {
               <li>Siapkan profil QRIS dan rekening aktif pada environment yang akan digunakan.</li>
               <li>Buat API Key pada halaman API Key dan simpan secret di konfigurasi backend integrator.</li>
               <li>Untuk transfer, ambil daftar rekening aktif; buat order dengan metode dan rekening tujuan.</li>
-              <li>Tampilkan QRIS PNG atau detail transfer dari respons order kepada pengguna.</li>
+              <li>Pilih alur direct untuk menampilkan instruksi dari respons, atau hosted untuk membuka checkout URL di tab baru.</li>
               <li>Terima Webhook atau polling status hingga order menjadi PAID; deduplikasi berdasarkan invoice/event.</li>
             </ol>
           </DocSection>
@@ -243,6 +253,10 @@ export function ApiDocsView() {
                 Sebelum Production, siapkan profil QRIS, rekening, key, dan webhook Production secara terpisah.
                 API Key Production tidak dapat mengakses data Sandbox.
               </li>
+              <li>
+                Untuk hosted checkout, atur <code>PUBLIC_BASE_URL</code> pada server dan tambahkan origin aplikasi
+                di bagian domain redirect menu API Key pada environment terkait.
+              </li>
             </ol>
           </DocSection>
 
@@ -257,6 +271,51 @@ export function ApiDocsView() {
             </ul>
           </DocSection>
 
+          <DocSection
+            id="checkout-modes"
+            title="Direct vs Hosted Checkout"
+            description="Direct tetap menjadi mode default dan tidak membuat payment page tambahan."
+          >
+            <div className="space-y-2">
+              <h3 className="font-semibold">Direct / embedded</h3>
+              <p>
+                Buat order seperti biasa, lalu tampilkan <code>qr_data_url</code> atau instruksi rekening beserta
+                nominal di halaman aplikasi Anda. Jika <code>checkout_mode</code> tidak dikirim, perilaku ini tetap
+                digunakan dan respons tidak berisi <code>checkout_url</code>.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <h3 className="font-semibold">Hosted payment page (opsional)</h3>
+              <p>
+                Kirim <code>checkout_mode: &quot;hosted&quot;</code> dan <code>return_url</code> saat membuat order.
+                Metode pembayaran tetap dipilih aplikasi Anda sebelum order dibuat. Gateway membuat URL unik yang
+                hanya menampilkan instruksi pembayaran order tersebut.
+              </p>
+              <p>
+                Simpan <code>checkout_url</code> di record order aplikasi Anda. Jika pelanggan menutup tab, tombol
+                “Lanjutkan pembayaran” harus membuka kembali URL yang sama selama order belum kedaluwarsa—jangan
+                membuat order baru hanya karena halaman ditutup.
+              </p>
+              <CodeBlock>{`<a href={order.checkout_url} target="_blank" rel="noopener noreferrer">
+  Checkout / Lanjutkan pembayaran
+</a>`}</CodeBlock>
+              <p>
+                Saat status terkonfirmasi PAID, halaman akan kembali ke <code>return_url</code> dengan
+                <code> payment_status=PAID</code> dan <code>invoice_id</code>. Origin URL harus didaftarkan pada
+                allowlist di menu API Key untuk environment terkait. Redirect bebas ditolak.
+              </p>
+              <p>
+                Branding hosted checkout dapat diatur di menu API Key per environment: nama merchant, logo raster,
+                dan warna aksen. Tampilan tetap memakai template gateway; nominal, status, expiry, QRIS, dan detail
+                rekening tidak dapat diedit lewat branding. Gambar logo dibatasi PNG/JPG/WebP hingga 1 MB.
+              </p>
+            </div>
+            <p>
+              URL checkout adalah bearer secret: jangan menaruh API Key di URL atau log publik. Link aktif sampai
+              order kedaluwarsa. Jika link hilang/terkompromi, rotasi link mencabut URL lama.
+            </p>
+          </DocSection>
+
           <DocSection id="endpoints" title="Available Endpoints">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] text-left text-sm">
@@ -267,6 +326,9 @@ export function ApiDocsView() {
                   <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/v1/accounts</code></td><td className="py-2">Daftar rekening aktif pada environment key.</td></tr>
                   <tr><td className="py-2 pr-3">POST</td><td className="py-2 pr-3"><code>/api/v1/orders</code></td><td className="py-2">Buat order QRIS atau transfer rekening.</td></tr>
                   <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/v1/orders/{'{invoice_id}'}</code></td><td className="py-2">Ambil status dan detail order.</td></tr>
+                  <tr><td className="py-2 pr-3">POST</td><td className="py-2 pr-3"><code>/api/v1/orders/{'{invoice_id}'}/checkout-link</code></td><td className="py-2">Rotasi URL hosted untuk order pending.</td></tr>
+                  <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/public/checkout/{'{token}'}</code></td><td className="py-2">Ambil instruksi hosted checkout; token di URL menjadi akses.</td></tr>
+                  <tr><td className="py-2 pr-3">GET</td><td className="py-2 pr-3"><code>/api/public/checkout/{'{token}'}/status</code></td><td className="py-2">Polling status hosted checkout; tidak memerlukan API Key.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -315,6 +377,50 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
               <code>invoice_id</code> harus unik dalam environment, 1 sampai 80 karakter yang terdiri dari huruf,
               angka, titik, garis bawah, atau tanda hubung. QRIS mengembalikan kode unik; transfer tidak memakai
               kode unik dan tidak menghasilkan gambar QR.
+            </p>
+          </DocSection>
+
+          <DocSection
+            id="hosted-checkout"
+            title="Hosted Payment Page"
+            description="Mode ini opsional. Tanpa checkout_mode hosted, order tetap memakai alur direct yang sudah ada."
+          >
+            <p>
+              Daftarkan origin aplikasi, misalnya <code>https://shop.example</code>, di bagian domain redirect menu
+              API Key. Atur <code>PUBLIC_BASE_URL</code> server ke origin gateway; link production wajib HTTPS.
+              Untuk setiap order hosted, kirim return URL lengkap yang origin-nya sudah diizinkan.
+            </p>
+            <CodeBlock>{hostedRequest}</CodeBlock>
+            <p>
+              Response hosted menambahkan <code>checkout_mode</code> dan <code>checkout_url</code>. URL dibuat
+              satu kali untuk order itu; simpan di backend aplikasi agar tombol lanjut pembayaran dapat membuka
+              kembali halaman yang sama setelah tab ditutup.
+            </p>
+            <CodeBlock>{`{
+  "invoice_id": "INV-2003",
+  "payment_method": "account",
+  "amount": 75000,
+  "status": "PENDING",
+  "checkout_mode": "hosted",
+  "checkout_url": "${serverOrigin}/#/pay/<opaque-token>"
+}`}</CodeBlock>
+            <p>
+              Payment page menampilkan QRIS PNG atau detail rekening, lalu memeriksa status secara berkala.
+              Setelah listener atau admin mengonfirmasi order sebagai <code>PAID</code>, halaman mengarahkan
+              pelanggan kembali dengan query <code>payment_status</code> dan <code>invoice_id</code>. Jangan
+              menandai pembayaran lunas hanya karena browser kembali ke aplikasi; verifikasi status melalui API
+              atau webhook.
+            </p>
+            <p>
+              Jika URL hilang atau terkompromi, panggil endpoint rotasi dengan API Key. Rotasi hanya tersedia
+              untuk order hosted yang pending dan belum kedaluwarsa, serta langsung mencabut token sebelumnya:
+            </p>
+            <CodeBlock>{`POST ${serverOrigin}/api/v1/orders/INV-2003/checkout-link
+X-API-Key: $QRIS_API_KEY`}</CodeBlock>
+            <p>
+              Endpoint publik checkout menggunakan token sebagai bearer credential dan mengembalikan data minimal
+              yang diperlukan untuk membayar. Jangan mengirim token ke analitik atau log yang dapat diakses publik.
+              Setelah order kedaluwarsa, buat order baru dari aplikasi jika pelanggan ingin mencoba lagi.
             </p>
           </DocSection>
 

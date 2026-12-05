@@ -6,6 +6,9 @@ const dbFile = path.resolve(process.env.DATABASE_FILE || './data/gateway.sqlite'
 fs.mkdirSync(path.dirname(dbFile), { recursive: true });
 const db = new Database(dbFile);
 db.pragma('journal_mode = WAL');
+db.batch = (statements) => db.transaction(() => statements.map(({ sql, values = [] }) =>
+  db.prepare(sql).run(...values)
+))();
 
 const ordersSchema = `
 CREATE TABLE orders (
@@ -176,6 +179,44 @@ CREATE INDEX IF NOT EXISTS idx_listener_pairings_expiry ON listener_pairings(exp
       const compactNumber = number.replace(/[\s-]/g, '');
       updateAccountNumber.run(number, `****${compactNumber.slice(-4)}`, account.id);
     }
+  },
+  // 8: optional hosted checkout links and allowlisted return origins.
+  () => {
+    ensureColumn('orders', 'checkout_return_url', 'TEXT');
+    db.exec(`
+CREATE TABLE IF NOT EXISTS checkout_links (
+ id TEXT PRIMARY KEY,
+ order_id TEXT NOT NULL,
+ environment TEXT NOT NULL,
+ token_hash TEXT UNIQUE NOT NULL,
+ expires_at TEXT NOT NULL,
+ revoked_at TEXT,
+ created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS checkout_return_origins (
+ id TEXT PRIMARY KEY,
+ environment TEXT NOT NULL,
+ origin TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ UNIQUE(environment, origin)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_checkout_links_active_order
+ ON checkout_links(order_id) WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_checkout_links_expiry ON checkout_links(expires_at);
+`);
+  },
+  // 9: retained QRIS source images and hosted-checkout brand profiles.
+  () => {
+    ensureColumn('qris_profiles', 'source_image_key', 'TEXT');
+    db.exec(`
+CREATE TABLE IF NOT EXISTS checkout_brand_profiles (
+ environment TEXT PRIMARY KEY,
+ merchant_name TEXT NOT NULL DEFAULT 'Merchant',
+ accent_color TEXT NOT NULL DEFAULT '#0f172a',
+ logo_key TEXT,
+ updated_at TEXT NOT NULL
+);
+`);
   }
 ];
 
@@ -195,6 +236,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_environment_created ON orders(environment,
 CREATE INDEX IF NOT EXISTS idx_amount_reservations_expiry ON amount_reservations(environment,expires_at);
 CREATE INDEX IF NOT EXISTS idx_mutations_environment_received ON mutations(environment,received_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_qris_profiles_environment_qris_id ON qris_profiles(environment,qris_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_qris_profiles_single_active ON qris_profiles(environment) WHERE active=1;
 `);
 }
 

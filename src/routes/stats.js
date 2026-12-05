@@ -1,8 +1,8 @@
-const express = require('express');
-const { db } = require('../db');
-const { admin, LISTENER_KEYS } = require('../middleware');
+const { createRouter } = require('../lib/express-router');
+const { db } = require('../lib/runtime-context');
+const { admin, getListenerKey } = require('../middleware');
 
-const router = express.Router();
+const router = createRouter();
 
 function clampLimit(value, fallback = 50, max = 200) {
   const parsed = Number(value);
@@ -15,36 +15,37 @@ function paginate(rows, limit) {
   return { rows: hasMore ? rows.slice(0, limit) : rows, hasMore };
 }
 
-router.get('/stats', admin, (req, res) => {
+router.get('/stats', admin, async (req, res) => {
   const environment = req.environment;
-  const stats = db.prepare(
+  const stats = await db.prepare(
     `SELECT COUNT(*) total,
             COALESCE(SUM(status='PENDING'),0) pending,
             COALESCE(SUM(status='PAID'),0) paid
      FROM orders WHERE environment=?`
   ).get(environment);
-  const revenue = db.prepare(
+  const revenue = await db.prepare(
     `SELECT COALESCE(SUM(amount),0) total FROM orders WHERE environment=? AND status='PAID'`
   ).get(environment);
   res.json({ environment, ...stats, paid_amount: revenue.total });
 });
 
-router.get('/orders', admin, (req, res) => {
+router.get('/orders', admin, async (req, res) => {
   const limit = clampLimit(req.query.limit);
   const offset = Math.max(0, Number(req.query.offset) || 0);
-  const rows = db.prepare(
+  const rows = await db.prepare(
     `SELECT invoice_id, amount, base_amount, unique_code, payment_method, account_id, account_name, account_bank,
-            status, expires_at, paid_at, payment_source, qris_id, qris_name, created_at
+            status, expires_at, paid_at, payment_source, qris_id, qris_name, created_at,
+            checkout_return_url IS NOT NULL AS hosted_checkout
      FROM orders WHERE environment=? ORDER BY created_at DESC LIMIT ? OFFSET ?`
   ).all(req.environment, limit + 1, offset);
   const { rows: page, hasMore } = paginate(rows, limit);
   res.json({ data: page, next_offset: hasMore ? offset + limit : null });
 });
 
-router.get('/mutations', admin, (req, res) => {
+router.get('/mutations', admin, async (req, res) => {
   const limit = clampLimit(req.query.limit);
   const offset = Math.max(0, Number(req.query.offset) || 0);
-  const rows = db.prepare(
+  const rows = await db.prepare(
     `SELECT source, reference, amount, occurred_at, received_at, matched_order_id
      FROM mutations WHERE environment=? ORDER BY received_at DESC LIMIT ? OFFSET ?`
   ).all(req.environment, limit + 1, offset);
@@ -52,10 +53,10 @@ router.get('/mutations', admin, (req, res) => {
   res.json({ data: page, next_offset: hasMore ? offset + limit : null });
 });
 
-router.get('/deliveries', admin, (req, res) => {
+router.get('/deliveries', admin, async (req, res) => {
   const limit = clampLimit(req.query.limit);
   const offset = Math.max(0, Number(req.query.offset) || 0);
-  const rows = db.prepare(
+  const rows = await db.prepare(
     `SELECT event_id, url, status, attempted_at FROM webhook_deliveries
      WHERE environment=? ORDER BY attempted_at DESC LIMIT ? OFFSET ?`
   ).all(req.environment, limit + 1, offset);
@@ -63,10 +64,10 @@ router.get('/deliveries', admin, (req, res) => {
   res.json({ data: page, next_offset: hasMore ? offset + limit : null });
 });
 
-router.get('/payment-audits', admin, (req, res) => {
+router.get('/payment-audits', admin, async (req, res) => {
   const limit = clampLimit(req.query.limit);
   const offset = Math.max(0, Number(req.query.offset) || 0);
-  const rows = db.prepare(
+  const rows = await db.prepare(
     `SELECT invoice_id, admin_username, previous_status, new_status, reason, created_at
      FROM payment_status_audits WHERE environment=? ORDER BY created_at DESC LIMIT ? OFFSET ?`
   ).all(req.environment, limit + 1, offset);
@@ -74,9 +75,9 @@ router.get('/payment-audits', admin, (req, res) => {
   res.json({ data: page, next_offset: hasMore ? offset + limit : null });
 });
 
-router.get('/daily', admin, (req, res) => {
+router.get('/daily', admin, async (req, res) => {
   const days = Math.max(1, Math.min(Number(req.query.days) || 14, 90));
-  const rows = db.prepare(
+  const rows = await db.prepare(
     `SELECT substr(created_at,1,10) AS day,
             COUNT(*) AS total,
             COALESCE(SUM(status='PAID'),0) AS paid,
@@ -87,13 +88,13 @@ router.get('/daily', admin, (req, res) => {
   res.json({ environment: req.environment, days, data: rows });
 });
 
-router.get('/listener', admin, (req, res) => {
+router.get('/listener', admin, async (req, res) => {
   const environment = req.environment;
-  const listenerKeys = db.prepare('SELECT id,name,prefix,created_at,last_used_at FROM listener_api_keys WHERE environment=? ORDER BY created_at DESC').all(environment);
+  const listenerKeys = await db.prepare('SELECT id,name,prefix,created_at,last_used_at FROM listener_api_keys WHERE environment=? ORDER BY created_at DESC').all(environment);
   res.json({
     endpoint: `/api/listener/${environment}/mutations`,
     health_endpoint: `/api/listener/${environment}/health`,
-    configured: listenerKeys.length > 0 || Boolean(LISTENER_KEYS[environment]),
+    configured: listenerKeys.length > 0 || Boolean(getListenerKey(environment)),
     keys: listenerKeys
   });
 });

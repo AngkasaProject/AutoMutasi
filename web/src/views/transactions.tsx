@@ -22,7 +22,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
-import { api, type Account, type CreatedOrder, type Order, type OrderDetails, type PaymentMethod, type QrisProfile } from '@/lib/api'
+import { api, type Account, type CheckoutReturnOrigin, type CreatedOrder, type Order, type OrderDetails, type PaymentMethod, type QrisProfile } from '@/lib/api'
 import { useQuery } from '@/hooks/use-query'
 
 const money = (value: number) =>
@@ -36,11 +36,14 @@ type PaymentDetails = CreatedOrder | OrderDetails
 export function TransactionsView() {
   const profilesQuery = useQuery<QrisProfile[]>(() => api.qrisProfiles(), [], 15000)
   const accountsQuery = useQuery<Account[]>(() => api.accounts(), [], 15000)
+  const returnOriginsQuery = useQuery<CheckoutReturnOrigin[]>(() => api.checkoutReturnOrigins(), [], 15000)
   const ordersQuery = useQuery<{ data: Order[] }>(() => api.orders(20), [], 10000)
   const refresh = ordersQuery.refresh
   const [invoiceId, setInvoiceId] = useState('')
   const [amount, setAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('qris')
+  const [checkoutMode, setCheckoutMode] = useState<'embedded' | 'hosted'>('embedded')
+  const [returnUrl, setReturnUrl] = useState('')
   const [uniqueCodeMode, setUniqueCodeMode] = useState<'auto' | 'custom'>('auto')
   const [customCode, setCustomCode] = useState('')
   const [selectedProfile, setSelectedProfile] = useState('')
@@ -78,9 +81,11 @@ export function TransactionsView() {
     try {
       const body: Record<string, unknown> = {
         payment_method: paymentMethod,
+        checkout_mode: checkoutMode,
         invoice_id: invoiceId,
         amount: Number(amount)
       }
+      if (checkoutMode === 'hosted') body.return_url = returnUrl
       if (paymentMethod === 'account') {
         body.account_id = selectedAccount
       } else {
@@ -120,6 +125,28 @@ export function TransactionsView() {
       toast.error(`Detail transaksi gagal dimuat: ${(error as Error).message}`)
     } finally {
       setDetailLoadingInvoice(null)
+    }
+  }
+
+  const handleRotateCheckoutLink = async (item: Order) => {
+    if (!window.confirm(`Terbitkan URL baru untuk ${item.invoice_id}? URL checkout lama akan langsung dicabut.`)) return
+    try {
+      const result = await api.rotateCheckoutLink(item.invoice_id)
+      const details = await api.orderDetails(item.invoice_id)
+      setOrder({ ...details, checkout_url: result.checkout_url })
+      toast.success('Link checkout baru berhasil dibuat; link sebelumnya sudah dicabut.')
+    } catch (error) {
+      toast.error(`Link checkout gagal diterbitkan ulang: ${(error as Error).message}`)
+    }
+  }
+
+  const copyCheckoutUrl = async () => {
+    if (!order?.checkout_url) return
+    try {
+      await navigator.clipboard.writeText(order.checkout_url)
+      toast.success('URL checkout disalin.')
+    } catch (error) {
+      toast.error(`Gagal menyalin URL checkout: ${(error as Error).message}`)
     }
   }
 
@@ -172,6 +199,45 @@ export function TransactionsView() {
                   </SelectContent>
                 </Select>
               </div>
+              <div className="space-y-2">
+                <Label>Halaman pembayaran</Label>
+                <Select
+                  value={checkoutMode}
+                  onValueChange={value => setCheckoutMode(value === 'hosted' ? 'hosted' : 'embedded')}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="embedded">Langsung tampilkan instruksi di aplikasi</SelectItem>
+                    <SelectItem value="hosted">Hosted payment page opsional</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {checkoutMode === 'hosted' ? (
+                <div className="space-y-2">
+                  <Label htmlFor="checkoutReturnUrl">URL kembali setelah lunas</Label>
+                  <Input
+                    id="checkoutReturnUrl"
+                    type="url"
+                    value={returnUrl}
+                    onChange={event => setReturnUrl(event.target.value)}
+                    placeholder="https://toko.example/pembayaran/selesai"
+                    required
+                  />
+                  <p className="text-muted-foreground text-xs">
+                    Origin URL harus sudah diizinkan pada menu API Key untuk environment aktif.
+                    {returnOriginsQuery.data?.length
+                      ? ` Origin tersedia: ${returnOriginsQuery.data.map(item => item.origin).join(', ')}.`
+                      : ' Tambahkan origin pada menu API Key terlebih dahulu.'}
+                  </p>
+                  {returnOriginsQuery.error ? (
+                    <p role="alert" className="text-destructive text-xs">
+                      Gagal memuat origin allowlist: {returnOriginsQuery.error}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
               {paymentMethod === 'account' ? (
                 <div className="space-y-2">
                   <Label>Rekening tujuan</Label>
@@ -264,7 +330,9 @@ export function TransactionsView() {
                 disabled={loading || (paymentMethod === 'account' && !activeAccounts.length)}
               >
                 {loading ? <IconLoader2 className="size-4 animate-spin" /> : null}
-                {paymentMethod === 'account' ? 'Buat transaksi' : 'Buat QRIS'}
+                {checkoutMode === 'hosted'
+                  ? 'Buat hosted checkout'
+                  : paymentMethod === 'account' ? 'Buat transaksi' : 'Buat QRIS'}
               </Button>
             </form>
           </CardContent>
@@ -306,6 +374,20 @@ export function TransactionsView() {
                       <p className="text-muted-foreground text-xs">Nama QR</p>
                       <p className="font-medium">{order.qris_name}</p>
                     </div>
+                    {order.checkout_url ? (
+                      <div className="space-y-2 rounded-lg border p-3">
+                        <p className="text-sm font-medium">Hosted payment page</p>
+                        <code className="block break-all text-xs">{order.checkout_url}</code>
+                        <div className="flex flex-wrap gap-2">
+                          <Button type="button" variant="outline" size="sm" onClick={copyCheckoutUrl}>
+                            <IconCopy className="size-4" /> Salin URL
+                          </Button>
+                          <Button asChild size="sm">
+                            <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Buka di tab baru</a>
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
                     <div>
                       <p className="text-muted-foreground text-xs">ID QR</p>
                       <p><code className="text-xs">{order.qris_id}</code></p>
@@ -410,6 +492,17 @@ export function TransactionsView() {
                       </td>
                       <td className="text-muted-foreground p-2 text-xs">{formatDate(item.expires_at)}</td>
                       <td className="p-2 text-right">
+                        {item.hosted_checkout === 1 && item.status === 'PENDING' && Date.parse(item.expires_at) > Date.now() ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="mr-2"
+                            onClick={() => handleRotateCheckoutLink(item)}
+                          >
+                            Link baru
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
                           variant="outline"

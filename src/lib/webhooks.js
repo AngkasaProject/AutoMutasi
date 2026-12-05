@@ -1,11 +1,12 @@
 const crypto = require('node:crypto');
-const { db } = require('../db');
+const { db, getRuntime } = require('./runtime-context');
 const { now } = require('../middleware');
 
 async function deliver(event, url, secret, environment) {
   const body = JSON.stringify(event);
   const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
   const deliveryId = crypto.randomUUID();
+  let status;
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -13,17 +14,20 @@ async function deliver(event, url, secret, environment) {
       body,
       signal: AbortSignal.timeout(8000)
     });
-    db.prepare('INSERT INTO webhook_deliveries (id,event_id,url,status,attempted_at,environment) VALUES(?,?,?,?,?,?)')
-      .run(deliveryId, event.id, url, response.ok ? 'DELIVERED' : `HTTP_${response.status}`, now(), environment);
+    status = response.ok ? 'DELIVERED' : `HTTP_${response.status}`;
   } catch {
-    db.prepare('INSERT INTO webhook_deliveries (id,event_id,url,status,attempted_at,environment) VALUES(?,?,?,?,?,?)')
-      .run(deliveryId, event.id, url, 'FAILED', now(), environment);
+    status = 'FAILED';
   }
+  await db.prepare('INSERT INTO webhook_deliveries (id,event_id,url,status,attempted_at,environment) VALUES(?,?,?,?,?,?)')
+    .run(deliveryId, event.id, url, status, now(), environment);
 }
 
-function dispatchWebhooks(event, environment) {
-  const webhooks = db.prepare('SELECT url,secret FROM webhook_configs WHERE active=1 AND environment=?').all(environment);
-  for (const webhook of webhooks) void deliver(event, webhook.url, webhook.secret, environment);
+async function dispatchWebhooks(event, environment) {
+  const webhooks = await db.prepare('SELECT url,secret FROM webhook_configs WHERE active=1 AND environment=?').all(environment);
+  const pending = Promise.all(webhooks.map(webhook => deliver(event, webhook.url, webhook.secret, environment)));
+  const executionContext = getRuntime().executionContext;
+  if (executionContext?.waitUntil) executionContext.waitUntil(pending);
+  else void pending.catch(error => console.error('Gagal mencatat pengiriman webhook', error));
 }
 
 module.exports = { deliver, dispatchWebhooks };

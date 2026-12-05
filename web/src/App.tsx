@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { HashRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Toaster } from '@/components/ui/sonner'
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/app-sidebar'
@@ -14,6 +14,8 @@ import { WebhooksView } from '@/views/webhooks'
 import { ApiKeysView } from '@/views/api-keys'
 import { ApiDocsView } from '@/views/api-docs'
 import { AccountsView } from '@/views/accounts'
+import { CheckoutView } from '@/views/checkout'
+import { LandingView } from '@/views/landing'
 import { api } from '@/lib/api'
 
 function DashboardRoutes({
@@ -32,16 +34,16 @@ function DashboardRoutes({
         <SiteHeader username={username} onChangePassword={onChangePassword} onLogout={onLogout} />
         <div className="flex flex-1 flex-col">
           <Routes>
-            <Route path="/" element={<OverviewView />} />
-            <Route path="/qris" element={<QrisView />} />
-            <Route path="/transactions" element={<TransactionsView />} />
-            <Route path="/mutations" element={<MutationsView />} />
-            <Route path="/accounts" element={<AccountsView />} />
-            <Route path="/webhooks" element={<WebhooksView />} />
-            <Route path="/api-keys" element={<ApiKeysView />} />
-            <Route path="/documents" element={<Navigate to="/api-docs" replace />} />
-            <Route path="/api-docs" element={<ApiDocsView />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="/dashboard" element={<OverviewView />} />
+            <Route path="/dashboard/qris" element={<QrisView />} />
+            <Route path="/dashboard/transactions" element={<TransactionsView />} />
+            <Route path="/dashboard/mutations" element={<MutationsView />} />
+            <Route path="/dashboard/accounts" element={<AccountsView />} />
+            <Route path="/dashboard/webhooks" element={<WebhooksView />} />
+            <Route path="/dashboard/api-keys" element={<ApiKeysView />} />
+            <Route path="/dashboard/documents" element={<Navigate to="/dashboard/api-docs" replace />} />
+            <Route path="/dashboard/api-docs" element={<ApiDocsView />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </div>
       </SidebarInset>
@@ -50,7 +52,9 @@ function DashboardRoutes({
   )
 }
 
-export default function App() {
+function AuthenticatedApp() {
+  const navigate = useNavigate()
+  const location = useLocation()
   const [username, setUsername] = useState<string | null>(null)
   const [mustChangePassword, setMustChangePassword] = useState(false)
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false)
@@ -62,14 +66,16 @@ export default function App() {
       .then(account => {
         setUsername(account.username)
         setMustChangePassword(Boolean(account.must_change_password))
+        if (location.pathname === '/login') navigate('/dashboard', { replace: true })
       })
       .catch(() => setUsername(null))
       .finally(() => setChecking(false))
-  }, [])
+  }, [location.pathname, navigate])
 
   const handleLogin = (account: { username: string; must_change_password: boolean }) => {
     setUsername(account.username)
     setMustChangePassword(Boolean(account.must_change_password))
+    navigate('/dashboard', { replace: true })
   }
 
   const handleLogout = async () => {
@@ -80,6 +86,7 @@ export default function App() {
     }
     setUsername(null)
     setMustChangePassword(false)
+    navigate('/login', { replace: true })
   }
 
   const handlePasswordChanged = useCallback(() => {
@@ -105,7 +112,7 @@ export default function App() {
   }
 
   return (
-    <HashRouter>
+    <>
       <DashboardRoutes
         username={username}
         onChangePassword={() => setPasswordDialogOpen(true)}
@@ -117,6 +124,47 @@ export default function App() {
         onOpenChange={setPasswordDialogOpen}
         onSuccess={handlePasswordChanged}
       />
+    </>
+  )
+}
+
+function AppRoutes() {
+  const location = useLocation()
+  const legacyDashboardPaths: Record<string, string> = {
+    '/qris': '/dashboard/qris',
+    '/transactions': '/dashboard/transactions',
+    '/mutations': '/dashboard/mutations',
+    '/accounts': '/dashboard/accounts',
+    '/webhooks': '/dashboard/webhooks',
+    '/api-keys': '/dashboard/api-keys',
+    '/documents': '/docs'
+  }
+  if (location.pathname.startsWith('/pay/')) {
+    return <CheckoutView token={location.pathname.slice('/pay/'.length)} />
+  }
+  if (legacyDashboardPaths[location.pathname]) {
+    return <Navigate to={legacyDashboardPaths[location.pathname]} replace />
+  }
+  if (location.pathname === '/docs' || location.pathname === '/api-docs') {
+    return (
+      <div className="bg-background min-h-svh">
+        <header className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-8">
+          <a href="/#/" className="font-semibold">QRIS Gateway</a>
+          <a href="/#/login" className="text-primary text-sm font-medium">Masuk dashboard</a>
+        </header>
+        <ApiDocsView />
+      </div>
+    )
+  }
+  if (location.pathname === '/') return <LandingView />
+  if (location.pathname === '/login' || location.pathname.startsWith('/dashboard')) return <AuthenticatedApp />
+  return <Navigate to="/" replace />
+}
+
+export default function App() {
+  return (
+    <HashRouter>
+      <AppRoutes />
     </HashRouter>
   )
 }

@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 
 export type Environment = 'sandbox' | 'production'
 export type PaymentMethod = 'qris' | 'account'
+export type CheckoutMode = 'embedded' | 'hosted'
 
 export interface DashboardData {
   environment: Environment
@@ -36,6 +37,7 @@ export interface Order {
   payment_source: string | null
   qris_id: string | null
   qris_name: string | null
+  hosted_checkout?: number
   qr_data_url?: string | null
   created_at: string
 }
@@ -76,11 +78,49 @@ export interface Delivery {
   attempted_at: string
 }
 
+export interface CheckoutReturnOrigin {
+  id: string
+  origin: string
+  created_at?: string
+}
+
+export interface CheckoutBranding {
+  merchant_name: string
+  accent_color: string
+  logo_url: string | null
+  cleanup_warning?: string
+}
+
+export interface PublicCheckout {
+  invoice_id: string
+  amount: number
+  payment_method: PaymentMethod
+  status: 'PENDING' | 'PAID' | 'EXPIRED'
+  expires_at: string
+  created_at: string
+  paid_at?: string | null
+  return_url?: string | null
+  account_name?: string | null
+  account_bank?: string | null
+  account_number?: string | null
+  qr_data_url?: string | null
+  brand: CheckoutBranding
+}
+
+export interface PublicCheckoutStatus {
+  invoice_id: string
+  status: 'PENDING' | 'PAID' | 'EXPIRED'
+  expires_at: string
+  paid_at?: string | null
+  return_url?: string | null
+}
+
 export interface QrisProfile {
   qris_id: string
   name: string
   active: boolean
   created_at: string
+  image_url?: string | null
 }
 
 export interface ApiKey {
@@ -136,6 +176,8 @@ export interface CreatedOrder {
   qris_id: string | null
   qris_name: string | null
   qr_data_url: string | null
+  checkout_mode?: CheckoutMode
+  checkout_url?: string
 }
 
 export interface OrderDetails extends Order {
@@ -143,6 +185,7 @@ export interface OrderDetails extends Order {
   unique_code: number
   account_number: string | null
   qr_data_url: string | null
+  checkout_url?: string
 }
 
 export interface Stats {
@@ -170,6 +213,17 @@ export interface ListenerInfo {
   health_endpoint: string
   configured: boolean
   keys: ListenerKey[]
+}
+
+async function publicRequest<T>(url: string): Promise<T> {
+  const response = await fetch(url, {
+    cache: 'no-store',
+    credentials: 'omit',
+    headers: { accept: 'application/json' }
+  })
+  const data = await response.json()
+  if (!response.ok) throw Object.assign(Error(data.error || `HTTP ${response.status}`), { status: response.status })
+  return data as T
 }
 
 const ENV_KEY = 'qris-dashboard-environment'
@@ -226,6 +280,23 @@ export const api = {
   listenerKeys: () => request<ListenerKey[]>('/api/listener-keys'),
   listenerInfo: () => request<ListenerInfo>('/api/listener'),
   accounts: () => request<Account[]>('/api/accounts'),
+  checkoutReturnOrigins: () => request<CheckoutReturnOrigin[]>('/api/checkout-return-origins'),
+  checkoutBranding: () => request<CheckoutBranding>('/api/checkout-branding'),
+  updateCheckoutBranding: (body: Pick<CheckoutBranding, 'merchant_name' | 'accent_color'>) =>
+    request<CheckoutBranding>('/api/checkout-branding', { method: 'PUT', body: JSON.stringify(body) }),
+  uploadCheckoutLogo: (imageDataUrl: string) =>
+    request<CheckoutBranding>('/api/checkout-branding/logo', {
+      method: 'POST',
+      body: JSON.stringify({ image_data_url: imageDataUrl })
+    }),
+  deleteCheckoutLogo: () => request<{ ok: boolean; cleanup_warning?: string }>('/api/checkout-branding/logo', { method: 'DELETE' }),
+  createCheckoutReturnOrigin: (origin: string) =>
+    request<CheckoutReturnOrigin>('/api/checkout-return-origins', {
+      method: 'POST',
+      body: JSON.stringify({ origin })
+    }),
+  deleteCheckoutReturnOrigin: (id: string) =>
+    request<void>(`/api/checkout-return-origins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createAccount: (body: Record<string, unknown>) =>
     request<Account>('/api/accounts', { method: 'POST', body: JSON.stringify(body) }),
   updateAccount: (id: string, body: Record<string, unknown>) =>
@@ -237,6 +308,11 @@ export const api = {
     request<void>(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createOrder: (body: Record<string, unknown>) =>
     request<CreatedOrder>('/api/orders', { method: 'POST', body: JSON.stringify(body) }),
+  rotateCheckoutLink: (invoiceId: string) =>
+    request<{ invoice_id: string; checkout_url: string; expires_at: string }>(
+      `/api/orders/${encodeURIComponent(invoiceId)}/checkout-link`,
+      { method: 'POST', body: '{}' }
+    ),
   orderDetails: (invoiceId: string) =>
     request<OrderDetails>(`/api/orders/${encodeURIComponent(invoiceId)}`),
   markPaid: (invoiceId: string) =>
@@ -245,10 +321,10 @@ export const api = {
       body: '{}'
     }),
   // QRIS profiles
-  createQrisProfile: (name: string, payload: string) =>
+  createQrisProfile: (name: string, payload: string, imageDataUrl?: string) =>
     request<{ qris_id: string; active: boolean; name: string }>('/api/qris-profiles', {
       method: 'POST',
-      body: JSON.stringify({ name, payload })
+      body: JSON.stringify({ name, payload, ...(imageDataUrl ? { image_data_url: imageDataUrl } : {}) })
     }),
   updateQrisProfile: (id: string, body: Record<string, unknown>) =>
     request<{ ok: boolean }>(`/api/qris-profiles/${encodeURIComponent(id)}`, {
@@ -289,5 +365,9 @@ export const api = {
       body: JSON.stringify({ name, server_url: serverUrl })
     }),
   deleteListenerKey: (id: string) =>
-    request<void>(`/api/listener-keys/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    request<void>(`/api/listener-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  publicCheckout: (token: string) =>
+    publicRequest<PublicCheckout>(`/api/public/checkout/${encodeURIComponent(token)}`),
+  publicCheckoutStatus: (token: string) =>
+    publicRequest<PublicCheckoutStatus>(`/api/public/checkout/${encodeURIComponent(token)}/status`)
 }

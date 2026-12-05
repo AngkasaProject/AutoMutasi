@@ -1,22 +1,22 @@
 const crypto = require('node:crypto');
-const express = require('express');
-const { db } = require('../db');
+const { createRouter } = require('../lib/express-router');
+const { db } = require('../lib/runtime-context');
 const { admin, now } = require('../middleware');
 
-const router = express.Router();
+const router = createRouter();
 
 function maskAccountNumber(value) {
   const compact = value.replace(/[\s-]/g, '');
   return `****${compact.slice(-4)}`;
 }
 
-router.get('/', admin, (req, res) => {
-  res.json(db.prepare(
+router.get('/', admin, async (req, res) => {
+  res.json(await db.prepare(
     'SELECT id,name,bank,account_number,account_number_masked,active,created_at FROM accounts WHERE environment=? ORDER BY created_at DESC'
   ).all(req.environment));
 });
 
-router.post('/', admin, (req, res) => {
+router.post('/', admin, async (req, res) => {
   const { name, bank, account_number, account_number_masked } = req.body || {};
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) {
     return res.status(400).json({ error: 'Nama rekening harus 2-80 karakter' });
@@ -34,7 +34,7 @@ router.post('/', admin, (req, res) => {
   const normalizedNumber = account_number?.trim() || null;
   const maskedNumber = account_number_masked?.trim() || (normalizedNumber ? maskAccountNumber(normalizedNumber) : null);
   try {
-    db.prepare('INSERT INTO accounts(id,environment,name,bank,account_number,account_number_masked,active,created_at) VALUES(?,?,?,?,?,?,1,?)')
+    await db.prepare('INSERT INTO accounts(id,environment,name,bank,account_number,account_number_masked,active,created_at) VALUES(?,?,?,?,?,?,1,?)')
       .run(id, req.environment, name.trim(), bank?.trim() || null, normalizedNumber, maskedNumber, now());
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
@@ -49,8 +49,8 @@ router.post('/', admin, (req, res) => {
   });
 });
 
-router.patch('/:id', admin, (req, res) => {
-  const current = db.prepare('SELECT * FROM accounts WHERE id=? AND environment=?').get(req.params.id, req.environment);
+router.patch('/:id', admin, async (req, res) => {
+  const current = await db.prepare('SELECT * FROM accounts WHERE id=? AND environment=?').get(req.params.id, req.environment);
   if (!current) return res.status(404).json({ error: 'Rekening tidak ditemukan' });
   const { name, bank, account_number, account_number_masked, active } = req.body || {};
   if (name !== undefined && (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80)) {
@@ -72,7 +72,7 @@ router.patch('/:id', admin, (req, res) => {
   let maskedNumber = current.account_number_masked;
   if (account_number_masked !== undefined) maskedNumber = account_number_masked.trim() || null;
   else if (account_number !== undefined) maskedNumber = normalizedNumber ? maskAccountNumber(normalizedNumber) : null;
-  db.prepare('UPDATE accounts SET name=?,bank=?,account_number=?,account_number_masked=?,active=? WHERE id=? AND environment=?')
+  await db.prepare('UPDATE accounts SET name=?,bank=?,account_number=?,account_number_masked=?,active=? WHERE id=? AND environment=?')
     .run(
       name?.trim() || current.name,
       bank?.trim() ?? current.bank,
@@ -85,12 +85,12 @@ router.patch('/:id', admin, (req, res) => {
   res.json({ id: current.id, ok: true });
 });
 
-router.delete('/:id', admin, (req, res) => {
-  const current = db.prepare('SELECT id FROM accounts WHERE id=? AND environment=?').get(req.params.id, req.environment);
+router.delete('/:id', admin, async (req, res) => {
+  const current = await db.prepare('SELECT id FROM accounts WHERE id=? AND environment=?').get(req.params.id, req.environment);
   if (!current) return res.status(404).json({ error: 'Rekening tidak ditemukan' });
-  const used = db.prepare('SELECT COUNT(*) AS n FROM mutations WHERE account_id=?').get(current.id).n;
+  const used = (await db.prepare('SELECT COUNT(*) AS n FROM mutations WHERE account_id=?').get(current.id)).n;
   if (used > 0) return res.status(409).json({ error: `Rekening dipakai ${used} mutasi; nonaktifkan saja` });
-  db.prepare('DELETE FROM accounts WHERE id=? AND environment=?').run(current.id, req.environment);
+  await db.prepare('DELETE FROM accounts WHERE id=? AND environment=?').run(current.id, req.environment);
   res.status(204).end();
 });
 

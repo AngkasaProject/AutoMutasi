@@ -5,7 +5,10 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const Database = require('better-sqlite3');
 const test = require('node:test');
+
+const TINY_PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lS8AAAAASUVORK5CYII=';
 
 function field(tag, value) {
   return `${tag}${String(Buffer.byteLength(value, 'ascii')).padStart(2, '0')}${value}`;
@@ -43,6 +46,7 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const root = path.resolve(__dirname, '..');
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qris-listener-test-'));
   const port = await unusedPort();
+  const baseUrl = `http://127.0.0.1:${port}`;
   const adminPassword = `integration-${crypto.randomBytes(18).toString('hex')}`;
   const child = spawn(process.execPath, ['src/server.js'], {
     cwd: root,
@@ -51,6 +55,8 @@ test('listener keys, unique amount reservations and payment source work end-to-e
       NODE_ENV: 'test',
       PORT: String(port),
       DATABASE_FILE: path.join(tempDir, 'gateway.sqlite'),
+      UPLOADS_DIR: path.join(tempDir, 'uploads'),
+      PUBLIC_BASE_URL: 'https://gateway.example.test',
       BOOTSTRAP_ADMIN_USERNAME: 'integration-admin',
       BOOTSTRAP_ADMIN_PASSWORD: adminPassword,
       STATIC_QRIS: '',
@@ -63,7 +69,6 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   let serverOutput = '';
   child.stdout.on('data', chunk => { serverOutput += chunk.toString(); });
   child.stderr.on('data', chunk => { serverOutput += chunk.toString(); });
-  const baseUrl = `http://127.0.0.1:${port}`;
   let cookie;
 
   t.after(async () => {
@@ -147,6 +152,44 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(changed.status, 200);
   const meAfterChange = await (await fetch(`${baseUrl}/api/auth/me`, { headers: adminHeaders('sandbox') })).json();
   assert.equal(meAfterChange.must_change_password, false);
+  const defaultBrand = await (await fetch(`${baseUrl}/api/checkout-branding`, { headers: adminHeaders('sandbox') })).json();
+  assert.equal(defaultBrand.merchant_name, 'QRIS Gateway');
+  const savedBrand = await fetch(`${baseUrl}/api/checkout-branding`, {
+    method: 'PUT',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ merchant_name: 'Toko Contoh', accent_color: '#008055' })
+  });
+  assert.equal(savedBrand.status, 200);
+  assert.equal((await savedBrand.json()).accent_color, '#008055');
+  const invalidBrandColor = await fetch(`${baseUrl}/api/checkout-branding`, {
+    method: 'PUT',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ merchant_name: 'Toko Contoh', accent_color: 'red' })
+  });
+  assert.equal(invalidBrandColor.status, 400);
+  const productionBrand = await (await fetch(`${baseUrl}/api/checkout-branding`, {
+    headers: adminHeaders('production')
+  })).json();
+  assert.equal(productionBrand.merchant_name, 'QRIS Gateway');
+  assert.equal(productionBrand.accent_color, '#0f172a');
+  const uploadedLogo = await fetch(`${baseUrl}/api/checkout-branding/logo`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ image_data_url: TINY_PNG_DATA_URL })
+  });
+  assert.equal(uploadedLogo.status, 200);
+  const logoUrl = (await uploadedLogo.json()).logo_url;
+  assert.match(logoUrl, /^\/api\/public\/checkout\/brand-logo\/sandbox\//);
+  const logoResponse = await fetch(`${baseUrl}${logoUrl}`);
+  assert.equal(logoResponse.status, 200);
+  assert.equal(logoResponse.headers.get('content-type'), 'image/png');
+  assert.match(logoResponse.headers.get('x-content-type-options') || '', /nosniff/);
+  const invalidLogo = await fetch(`${baseUrl}/api/checkout-branding/logo`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ image_data_url: 'data:image/png;base64,SGVsbG8=' })
+  });
+  assert.equal(invalidLogo.status, 400);
   const sandboxHealthBeforeKey = await fetch(`${baseUrl}/api/listener/sandbox/health`);
   assert.equal(sandboxHealthBeforeKey.status, 503);
 
@@ -264,10 +307,19 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const profileResponse = await fetch(`${baseUrl}/api/qris-profiles`, {
     method: 'POST',
     headers: adminHeaders('sandbox'),
-    body: JSON.stringify({ name: 'Integration QRIS', payload: 'invalid-static-payload-for-reservation-test' })
+    body: JSON.stringify({
+      name: 'Integration QRIS',
+      payload: 'invalid-static-payload-for-reservation-test',
+      image_data_url: TINY_PNG_DATA_URL
+    })
   });
   assert.equal(profileResponse.status, 201);
   const profile = await profileResponse.json();
+  assert.match(profile.image_url, new RegExp(`^/api/qris-profiles/${profile.qris_id}/image$`));
+  const profileImage = await fetch(`${baseUrl}${profile.image_url}`, { headers: adminHeaders('sandbox') });
+  assert.equal(profileImage.status, 200);
+  assert.equal(profileImage.headers.get('content-type'), 'image/png');
+  assert.equal((await fetch(`${baseUrl}${profile.image_url}`)).status, 401);
   const failedOrderResponse = await fetch(`${baseUrl}/api/orders`, {
     method: 'POST',
     headers: adminHeaders('sandbox'),
@@ -376,6 +428,27 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(apiKeyResponse.status, 201);
   const apiKey = await apiKeyResponse.json();
   const apiHeaders = { 'x-api-key': apiKey.key };
+  const returnOrigin = 'https://shop.example.test';
+  const returnOriginResponse = await fetch(`${baseUrl}/api/checkout-return-origins`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ origin: returnOrigin })
+  });
+  assert.equal(returnOriginResponse.status, 201);
+  assert.equal((await returnOriginResponse.json()).origin, returnOrigin);
+  assert.equal((await fetch(`${baseUrl}/api/checkout-return-origins`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ origin: 'https://shop.example.test/path' })
+  })).status, 400);
+  assert.equal((await fetch(`${baseUrl}/api/checkout-return-origins`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ origin: returnOrigin })
+  })).status, 409);
+  assert.deepEqual(await (await fetch(`${baseUrl}/api/checkout-return-origins`, {
+    headers: adminHeaders('production')
+  })).json(), []);
   const incompleteAccountResponse = await fetch(`${baseUrl}/api/accounts`, {
     method: 'POST',
     headers: adminHeaders('sandbox'),
@@ -408,6 +481,19 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   });
   assert.equal(productionApiKeyResponse.status, 201);
   const productionApiKey = await productionApiKeyResponse.json();
+  const crossEnvironmentHostedOrder = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { 'x-api-key': productionApiKey.key, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-CROSS-ENV-HOSTED',
+      amount: 71001,
+      payment_method: 'account',
+      account_id: account.id,
+      checkout_mode: 'hosted',
+      return_url: `${returnOrigin}/checkout/complete`
+    })
+  });
+  assert.equal(crossEnvironmentHostedOrder.status, 400);
   const productionAccounts = await fetch(`${baseUrl}/api/v1/accounts`, {
     headers: { 'x-api-key': productionApiKey.key }
   });
@@ -434,6 +520,8 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(publicQrisOrderResponse.status, 201);
   const publicQrisOrder = await publicQrisOrderResponse.json();
   assert.equal(publicQrisOrder.payment_method, 'qris');
+  assert.equal(publicQrisOrder.checkout_mode, 'embedded');
+  assert.equal('checkout_url' in publicQrisOrder, false);
   assert.match(publicQrisOrder.qr_data_url, /^data:image\/png;base64,/);
   assert.equal('qris_payload' in publicQrisOrder, false);
   const publicQrisStatusResponse = await fetch(`${baseUrl}/api/v1/orders/${publicQrisOrder.invoice_id}`, {
@@ -458,6 +546,154 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(publicAccountOrder.account_number, '1234567890');
   assert.equal(publicAccountOrder.unique_code, 0);
   assert.equal(publicAccountOrder.qr_data_url, null);
+  const rejectedHostedOrder = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-HOSTED-REJECTED',
+      amount: 72001,
+      payment_method: 'account',
+      account_id: account.id,
+      checkout_mode: 'hosted',
+      return_url: 'https://attacker.example/return'
+    })
+  });
+  assert.equal(rejectedHostedOrder.status, 400);
+
+  const hostedAccountOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-HOSTED-ACCOUNT',
+      amount: 72000,
+      payment_method: 'account',
+      account_id: account.id,
+      checkout_mode: 'hosted',
+      return_url: `${returnOrigin}/checkout/complete?source=gateway`
+    })
+  });
+  assert.equal(hostedAccountOrderResponse.status, 201);
+  const hostedAccountOrder = await hostedAccountOrderResponse.json();
+  assert.equal(hostedAccountOrder.checkout_mode, 'hosted');
+  assert.ok(hostedAccountOrder.checkout_url.startsWith('https://gateway.example.test/#/pay/'));
+  const initialCheckoutToken = hostedAccountOrder.checkout_url.split('/').pop();
+  assert.match(initialCheckoutToken, /^[a-f0-9]{64}$/);
+
+  const checkoutDb = new Database(path.join(tempDir, 'gateway.sqlite'), { readonly: true });
+  const storedCheckoutTokenHash = checkoutDb.prepare('SELECT token_hash FROM checkout_links WHERE order_id=?')
+    .get(hostedAccountOrder.id).token_hash;
+  assert.equal(storedCheckoutTokenHash.length, 64);
+  assert.notEqual(storedCheckoutTokenHash, initialCheckoutToken);
+  checkoutDb.close();
+
+  const initialCheckoutPage = await fetch(`${baseUrl}/api/public/checkout/${initialCheckoutToken}`);
+  assert.equal(initialCheckoutPage.status, 200);
+  assert.match(initialCheckoutPage.headers.get('cache-control') || '', /no-store/);
+  assert.equal(initialCheckoutPage.headers.get('referrer-policy'), 'no-referrer');
+  const initialCheckoutDetails = await initialCheckoutPage.json();
+  assert.equal(initialCheckoutDetails.status, 'PENDING');
+  assert.equal(initialCheckoutDetails.amount, 72000);
+  assert.equal(initialCheckoutDetails.payment_method, 'account');
+  assert.equal(initialCheckoutDetails.account_number, '1234567890');
+  assert.equal(initialCheckoutDetails.brand.merchant_name, 'Toko Contoh');
+  assert.equal(initialCheckoutDetails.brand.accent_color, '#008055');
+  assert.equal(initialCheckoutDetails.brand.logo_url, logoUrl);
+  assert.equal('return_url' in initialCheckoutDetails, false);
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${initialCheckoutToken}`)).status, 200);
+  const deleteLogo = await fetch(`${baseUrl}/api/checkout-branding/logo`, {
+    method: 'DELETE',
+    headers: adminHeaders('sandbox')
+  });
+  assert.equal(deleteLogo.status, 200);
+  assert.equal((await fetch(`${baseUrl}${logoUrl}`)).status, 404);
+
+  const rotateCheckoutResponse = await fetch(
+    `${baseUrl}/api/v1/orders/${hostedAccountOrder.invoice_id}/checkout-link`,
+    { method: 'POST', headers: apiHeaders, body: '{}' }
+  );
+  assert.equal(rotateCheckoutResponse.status, 200);
+  const rotatedCheckout = await rotateCheckoutResponse.json();
+  const apiRotatedToken = rotatedCheckout.checkout_url.split('/').pop();
+  assert.notEqual(apiRotatedToken, initialCheckoutToken);
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${initialCheckoutToken}`)).status, 404);
+  const adminRotateResponse = await fetch(
+    `${baseUrl}/api/orders/${hostedAccountOrder.invoice_id}/checkout-link`,
+    { method: 'POST', headers: adminHeaders('sandbox') }
+  );
+  assert.equal(adminRotateResponse.status, 200);
+  const adminRotatedToken = (await adminRotateResponse.json()).checkout_url.split('/').pop();
+  assert.notEqual(adminRotatedToken, apiRotatedToken);
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${apiRotatedToken}`)).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/public/checkout/${adminRotatedToken}`)).status, 200);
+
+  const hostedAccountMutation = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      reference: 'hosted-account-transfer-success',
+      amount: hostedAccountOrder.amount,
+      source: 'BCA',
+      account_id: account.id
+    })
+  });
+  assert.equal((await hostedAccountMutation.json()).matched, true);
+  const paidHostedStatusResponse = await fetch(
+    `${baseUrl}/api/public/checkout/${adminRotatedToken}/status`
+  );
+  assert.equal(paidHostedStatusResponse.status, 200);
+  const paidHostedStatus = await paidHostedStatusResponse.json();
+  assert.equal(paidHostedStatus.status, 'PAID');
+  assert.equal(paidHostedStatus.return_url, `${returnOrigin}/checkout/complete?source=gateway`);
+
+  const hostedQrisOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-HOSTED-QRIS',
+      amount: 82000,
+      payment_method: 'qris',
+      qris_id: profile.qris_id,
+      checkout_mode: 'hosted',
+      return_url: `${returnOrigin}/checkout/complete`
+    })
+  });
+  assert.equal(hostedQrisOrderResponse.status, 201);
+  const hostedQrisOrder = await hostedQrisOrderResponse.json();
+  assert.ok(hostedQrisOrder.checkout_url);
+  const hostedQrisToken = hostedQrisOrder.checkout_url.split('/').pop();
+  const hostedQrisPage = await fetch(`${baseUrl}/api/public/checkout/${hostedQrisToken}`);
+  const hostedQrisDetails = await hostedQrisPage.json();
+  assert.equal(hostedQrisPage.status, 200);
+  assert.match(hostedQrisDetails.qr_data_url, /^data:image\/png;base64,/);
+
+  const expiredHostedOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-HOSTED-EXPIRED',
+      amount: 73000,
+      payment_method: 'account',
+      account_id: account.id,
+      checkout_mode: 'hosted',
+      return_url: `${returnOrigin}/checkout/complete`
+    })
+  });
+  assert.equal(expiredHostedOrderResponse.status, 201);
+  const expiredHostedOrder = await expiredHostedOrderResponse.json();
+  const expiredCheckoutToken = expiredHostedOrder.checkout_url.split('/').pop();
+  const expiryDb = new Database(path.join(tempDir, 'gateway.sqlite'));
+  expiryDb.prepare('UPDATE orders SET expires_at=? WHERE id=?')
+    .run(new Date(Date.now() - 1000).toISOString(), expiredHostedOrder.id);
+  expiryDb.close();
+  const expiredCheckoutResponse = await fetch(`${baseUrl}/api/public/checkout/${expiredCheckoutToken}`);
+  const expiredCheckout = await expiredCheckoutResponse.json();
+  assert.equal(expiredCheckout.status, 'EXPIRED');
+  assert.equal('account_number' in expiredCheckout, false);
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/orders/${expiredHostedOrder.invoice_id}/checkout-link`,
+    { method: 'POST', headers: apiHeaders, body: '{}' }
+  )).status, 409);
+
   const publicAccountMutationResponse = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
     method: 'POST',
     headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },

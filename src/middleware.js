@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { db } = require('./db');
+const { db, getRuntime } = require('./lib/runtime-context');
 
 const ENVIRONMENTS = new Set(['sandbox', 'production']);
 const LISTENER_KEYS = {
@@ -14,11 +14,18 @@ const same = (a, b) => {
 };
 const now = () => new Date().toISOString();
 const hash = (s) => crypto.createHash('sha256').update(s).digest('hex');
+function getListenerKey(environment) {
+  const bindings = getRuntime().environment || {};
+  const suffix = environment.toUpperCase();
+  return bindings[`LISTENER_API_KEY_${suffix}`]
+    || (environment === 'sandbox' ? bindings.LISTENER_API_KEY : '')
+    || LISTENER_KEYS[environment];
+}
 
-function admin(req, res, next) {
+async function admin(req, res, next) {
   const token = req.headers.cookie?.split(';').map(x => x.trim()).find(x => x.startsWith('qris_session='))?.slice('qris_session='.length);
   if (!token) return res.status(401).json({ error: 'Silakan login kembali' });
-  const session = db.prepare('SELECT a.id,a.username,a.must_change_password FROM admin_sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=? AND s.expires_at>?').get(hash(decodeURIComponent(token)), now());
+  const session = await db.prepare('SELECT a.id,a.username,a.must_change_password FROM admin_sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=? AND s.expires_at>?').get(hash(decodeURIComponent(token)), now());
   if (!session) return res.status(401).json({ error: 'Sesi login berakhir' });
   const environment = req.get('x-dashboard-environment') || 'sandbox';
   if (!ENVIRONMENTS.has(environment)) return res.status(400).json({ error: 'Environment tidak valid' });
@@ -27,11 +34,11 @@ function admin(req, res, next) {
   next();
 }
 
-function requireApiKey(req, res, next) {
+async function requireApiKey(req, res, next) {
   const key = req.get('x-api-key') || '';
-  const record = db.prepare('SELECT id,environment FROM api_keys WHERE key_hash=?').get(hash(key));
+  const record = await db.prepare('SELECT id,environment FROM api_keys WHERE key_hash=?').get(hash(key));
   if (!key || !record) return res.status(401).json({ error: 'API key tidak valid' });
-  db.prepare('UPDATE api_keys SET last_used_at=? WHERE id=?').run(now(), record.id);
+  await db.prepare('UPDATE api_keys SET last_used_at=? WHERE id=?').run(now(), record.id);
   req.environment = record.environment;
   next();
 }
@@ -53,19 +60,20 @@ function requireApiPaymentMethod(req, res, next) {
   next();
 }
 
-function listener(req, res, next) {
+async function listener(req, res, next) {
   const environment = req.params.environment || 'sandbox';
   if (!ENVIRONMENTS.has(environment)) return res.status(400).json({ error: 'Environment listener tidak valid' });
   const key = req.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1] || '';
+  const configuredKey = getListenerKey(environment);
   const record = key
-    ? db.prepare('SELECT id FROM listener_api_keys WHERE key_hash=? AND environment=?').get(hash(key), environment)
+    ? await db.prepare('SELECT id FROM listener_api_keys WHERE key_hash=? AND environment=?').get(hash(key), environment)
     : null;
-  const configured = LISTENER_KEYS[environment]
-    || Boolean(db.prepare('SELECT 1 FROM listener_api_keys WHERE environment=? LIMIT 1').get(environment));
+  const configured = configuredKey
+    || Boolean(await db.prepare('SELECT 1 FROM listener_api_keys WHERE environment=? LIMIT 1').get(environment));
   if (!configured) return res.status(503).json({ error: `Listener ${environment} belum dikonfigurasi` });
   if (record) {
-    db.prepare('UPDATE listener_api_keys SET last_used_at=? WHERE id=?').run(now(), record.id);
-  } else if (!LISTENER_KEYS[environment] || !same(key, LISTENER_KEYS[environment])) {
+    await db.prepare('UPDATE listener_api_keys SET last_used_at=? WHERE id=?').run(now(), record.id);
+  } else if (!configuredKey || !same(key, configuredKey)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   req.environment = environment;
@@ -83,6 +91,7 @@ function parseAmount(value) {
 module.exports = {
   ENVIRONMENTS,
   LISTENER_KEYS,
+  getListenerKey,
   same,
   now,
   hash,

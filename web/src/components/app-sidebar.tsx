@@ -37,19 +37,19 @@ const groups: { label: string; items: NavItem[] }[] = [
   {
     label: 'QRIS',
     items: [
-      { id: 'overview', label: 'Ringkasan', path: '/', icon: <IconLayoutDashboard /> },
-      { id: 'qris', label: 'QRIS merchant', path: '/qris', icon: <IconQrcode /> },
-      { id: 'accounts', label: 'Rekening', path: '/accounts', icon: <IconBuildingBank /> },
-      { id: 'transactions', label: 'Transaksi', path: '/transactions', icon: <IconReceipt2 /> },
-      { id: 'mutations', label: 'Mutasi masuk', path: '/mutations', icon: <IconArrowsUpDown /> }
+      { id: 'overview', label: 'Ringkasan', path: '/dashboard', icon: <IconLayoutDashboard /> },
+      { id: 'qris', label: 'QRIS merchant', path: '/dashboard/qris', icon: <IconQrcode /> },
+      { id: 'accounts', label: 'Rekening', path: '/dashboard/accounts', icon: <IconBuildingBank /> },
+      { id: 'transactions', label: 'Transaksi', path: '/dashboard/transactions', icon: <IconReceipt2 /> },
+      { id: 'mutations', label: 'Mutasi masuk', path: '/dashboard/mutations', icon: <IconArrowsUpDown /> }
     ]
   },
   {
     label: 'Developer',
     items: [
-      { id: 'webhooks', label: 'Webhook', path: '/webhooks', icon: <IconWebhook /> },
-      { id: 'api-keys', label: 'API Key', path: '/api-keys', icon: <IconKey /> },
-      { id: 'api-docs', label: 'API Docs', path: '/api-docs', icon: <IconCode /> }
+      { id: 'webhooks', label: 'Webhook', path: '/dashboard/webhooks', icon: <IconWebhook /> },
+      { id: 'api-keys', label: 'API Key', path: '/dashboard/api-keys', icon: <IconKey /> },
+      { id: 'api-docs', label: 'API Docs', path: '/dashboard/api-docs', icon: <IconCode /> }
     ]
   }
 ]

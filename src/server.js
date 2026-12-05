@@ -1,4 +1,10 @@
-const app = require('./app');
+const createApp = require('./app');
+const { serve } = require('@hono/node-server');
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, () => console.log(`QRIS gateway berjalan di http://localhost:${port}`));
+createApp()
+  .then(app => serve({ fetch: app.fetch, port }, info => console.log(`QRIS gateway berjalan di http://localhost:${info.port}`)))
+  .catch(error => {
+    console.error('Gagal menyiapkan QRIS gateway', error);
+    process.exitCode = 1;
+  });

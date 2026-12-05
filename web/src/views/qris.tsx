@@ -34,11 +34,21 @@ function isValidQrisPayload(payload: string) {
   return calculateCrc16(value.slice(0, -4)) === checksum[1].toUpperCase()
 }
 
+function readImageDataUrl(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Gambar tidak dapat dibaca.'))
+    reader.onerror = () => reject(new Error('Gambar tidak dapat dibaca.'))
+    reader.readAsDataURL(file)
+  })
+}
+
 export function QrisView() {
   const profilesQuery = useQuery<QrisProfile[]>(() => api.qrisProfiles(), [], 15000)
   const refresh = profilesQuery.refresh
   const [name, setName] = useState('')
   const [payload, setPayload] = useState('')
+  const [imageDataUrl, setImageDataUrl] = useState('')
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [status, setStatus] = useState<{ message: string; type: 'error' | 'success' | '' }>({
     message: '',
@@ -64,6 +74,7 @@ export function QrisView() {
     setPreviewUrl(url)
     if (!name.trim()) setName(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim())
     setPayload('')
+    setImageDataUrl('')
     setStatus({ message: '', type: '' })
     try {
       const bitmap = await createImageBitmap(file)
@@ -87,6 +98,7 @@ export function QrisView() {
         return
       }
       setPayload(code.data.trim())
+      setImageDataUrl(await readImageDataUrl(file))
       setStatus({ message: 'QRIS berhasil dibaca dan checksum valid.', type: 'success' })
     } catch (error) {
       setStatus({ message: `Gambar tidak dapat dibaca: ${(error as Error).message}`, type: 'error' })
@@ -101,12 +113,14 @@ export function QrisView() {
     }
     setSaving(true)
     try {
-      await api.createQrisProfile(name, payload)
+      await api.createQrisProfile(name, payload, imageDataUrl || undefined)
       toast.success('Profil QRIS berhasil ditambahkan.')
       setName('')
       setPayload('')
+      setImageDataUrl('')
       if (previewUrl) URL.revokeObjectURL(previewUrl)
       setPreviewUrl(null)
+      setImageDataUrl('')
       setStatus({ message: '', type: '' })
       refresh()
     } catch (error) {
@@ -150,7 +164,7 @@ export function QrisView() {
         <CardHeader>
           <CardTitle>Tambah QRIS merchant</CardTitle>
           <CardDescription>
-            Unggah gambar QRIS (PNG, JPG, atau WebP, maksimum 8 MB). Payload QRIS diverifikasi di browser.
+            Unggah gambar QRIS (PNG, JPG, atau WebP, maksimum 8 MB). Payload diverifikasi di browser dan gambar sumber tersimpan untuk pratinjau admin.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -241,7 +255,14 @@ export function QrisView() {
                       <TableCell>
                         <code className="text-xs font-medium">{profile.qris_id}</code>
                       </TableCell>
-                      <TableCell className="font-medium">{profile.name}</TableCell>
+                      <TableCell className="font-medium">
+                        <div className="flex items-center gap-2">
+                          {profile.image_url ? (
+                            <img src={profile.image_url} alt="" className="size-8 rounded border object-cover" />
+                          ) : null}
+                          <span>{profile.name}</span>
+                        </div>
+                      </TableCell>
                       <TableCell>
                         <Badge variant={profile.active ? 'default' : 'outline'}>
                           {profile.active ? 'Aktif' : 'Nonaktif'}
