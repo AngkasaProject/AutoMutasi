@@ -83,14 +83,32 @@ export function WebhooksView() {
               <CardDescription>Kirim notifikasi pembayaran ke aplikasi Anda.</CardDescription>
             </CardHeader>
             <CardContent>
-              <form onSubmit={handleAdd} className="mb-4 flex flex-wrap gap-3">
+              <form onSubmit={handleAdd} autoComplete="off" className="mb-4 flex flex-wrap gap-3">
                 <div className="flex-1 space-y-1">
                   <Label htmlFor="whUrl">URL HTTPS penerima</Label>
-                  <Input id="whUrl" value={url} onChange={e => setUrl(e.target.value)} type="url" placeholder="https://app-anda.com/webhooks/payment" required />
+                  <Input
+                    id="whUrl"
+                    name="webhook-endpoint"
+                    value={url}
+                    onChange={e => setUrl(e.target.value)}
+                    type="url"
+                    autoComplete="off"
+                    placeholder="https://app-anda.com/webhooks/payment"
+                    required
+                  />
                 </div>
                 <div className="flex-1 space-y-1">
                   <Label htmlFor="whSecret">Signing secret (min 16)</Label>
-                  <Input id="whSecret" value={secret} onChange={e => setSecret(e.target.value)} type="password" minLength={16} required />
+                  <Input
+                    id="whSecret"
+                    name="webhook-signing-secret"
+                    value={secret}
+                    onChange={e => setSecret(e.target.value)}
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={16}
+                    required
+                  />
                 </div>
                 <div className="flex items-end">
                   <Button type="submit"><IconPlus className="size-4" /> Tambah</Button>

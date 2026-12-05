@@ -52,14 +52,14 @@ export function LoginView({
             Masuk untuk mengelola QRIS, transaksi, dan integrasi pembayaran Anda.
           </p>
         </div>
-        <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="username">Username</Label>
             <Input
               id="username"
               value={username}
               onChange={e => setUsername(e.target.value)}
-              autoComplete="off"
+              autoComplete="username"
               required
             />
           </div>
@@ -70,7 +70,7 @@ export function LoginView({
               type="password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              autoComplete="off"
+              autoComplete="current-password"
               required
             />
           </div>
