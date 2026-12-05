@@ -4,5 +4,14 @@ node_modules/
 data/
 *.db
 *.tsbuildinfo
-android/
+/android/.gradle/
+/android/.kotlin/
+/android/.idea/
+/android/**/build/
+/android/local.properties
+/android/**/*.iml
+/android/**/*.jks
+/android/**/*.keystore
+/android/**/*.apk
+/android/**/*.aab
 .wrangler/

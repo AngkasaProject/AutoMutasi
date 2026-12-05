@@ -221,7 +221,7 @@ Daftarkan URL HTTPS publik dan secret minimal 16 karakter pada lingkungan yang s
 
 ## Android listener dan pencocokan
 
-Listener Android merupakan client terpisah dari source gateway ini. Hubungkan client dengan Listener API Key dan URL server dari menu Developer → API Key.
+Source listener Android ada di `android/`. Buka folder tersebut di Android Studio dengan JDK 17 dan Android SDK 35, atau jalankan `.\gradlew.bat :app:assembleDebug` dari folder `android\` di Windows. Hubungkan aplikasi dengan Listener API Key dan URL server dari menu Developer → API Key.
 
 Langkah menghubungkan perangkat:
 
