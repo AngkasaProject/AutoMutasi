@@ -1,0 +1,418 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+function field(tag, value) {
+  return `${tag}${String(Buffer.byteLength(value, 'ascii')).padStart(2, '0')}${value}`;
+}
+
+function crc16(payload) {
+  let crc = 0xffff;
+  for (let index = 0; index < payload.length; index += 1) {
+    crc ^= payload.charCodeAt(index) << 8;
+    for (let bit = 0; bit < 8; bit += 1) crc = crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1;
+  }
+  return (crc & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+}
+
+function validStaticQris() {
+  const merchantAccount = `${field('00', 'A000000677010111')}${field('01', '1234545678')}`;
+  const body = [
+    field('00', '01'), field('01', '11'), field('26', merchantAccount),
+    field('52', '0000'), field('53', '360'), field('58', 'ID'),
+    field('59', 'MERCHANT'), field('60', 'JAKARTA')
+  ].join('');
+  const crcInput = `${body}6304`;
+  return `${crcInput}${crc16(crcInput)}`;
+}
+
+async function unusedPort() {
+  const server = net.createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+test('listener keys, unique amount reservations and payment source work end-to-end', async t => {
+  const root = path.resolve(__dirname, '..');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qris-listener-test-'));
+  const port = await unusedPort();
+  const adminPassword = `integration-${crypto.randomBytes(18).toString('hex')}`;
+  const child = spawn(process.execPath, ['src/server.js'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      PORT: String(port),
+      DATABASE_FILE: path.join(tempDir, 'gateway.sqlite'),
+      BOOTSTRAP_ADMIN_USERNAME: 'integration-admin',
+      BOOTSTRAP_ADMIN_PASSWORD: adminPassword,
+      STATIC_QRIS: '',
+      LISTENER_API_KEY: '',
+      LISTENER_API_KEY_SANDBOX: '',
+      LISTENER_API_KEY_PRODUCTION: ''
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let serverOutput = '';
+  child.stdout.on('data', chunk => { serverOutput += chunk.toString(); });
+  child.stderr.on('data', chunk => { serverOutput += chunk.toString(); });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let cookie;
+
+  t.after(async () => {
+    child.kill();
+    await new Promise(resolve => {
+      if (child.exitCode !== null) return resolve();
+      child.once('exit', resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  let ready = false;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (child.exitCode !== null) break;
+    try {
+      const response = await fetch(`${baseUrl}/api/health`);
+      if (response.ok) {
+        ready = true;
+        break;
+      }
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(ready, true, `server did not start: ${serverOutput}`);
+  const dashboardPage = await fetch(baseUrl);
+  assert.equal(dashboardPage.status, 200);
+  const dashboardHtml = await dashboardPage.text();
+  assert.match(dashboardHtml, /<div id="root">/);
+
+  const login = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      username: 'integration-admin',
+      password: adminPassword
+    })
+  });
+  assert.equal(login.status, 200);
+  cookie = login.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie);
+  assert.equal((await login.json()).must_change_password, true);
+  const adminHeaders = environment => ({
+    cookie,
+    'content-type': 'application/json',
+    'x-dashboard-environment': environment
+  });
+
+  const emptyStatsResponse = await fetch(`${baseUrl}/api/stats`, { headers: adminHeaders('sandbox') });
+  assert.equal(emptyStatsResponse.status, 200);
+  const emptyStats = await emptyStatsResponse.json();
+  assert.deepEqual(
+    { total: emptyStats.total, pending: emptyStats.pending, paid: emptyStats.paid, paid_amount: emptyStats.paid_amount },
+    { total: 0, pending: 0, paid: 0, paid_amount: 0 }
+  );
+
+  const emptyDashboardResponse = await fetch(`${baseUrl}/api/dashboard`, { headers: adminHeaders('sandbox') });
+  assert.equal(emptyDashboardResponse.status, 200);
+  const emptyDashboard = await emptyDashboardResponse.json();
+  assert.deepEqual(emptyDashboard.stats, { total: 0, pending: 0, paid: 0 });
+
+  const weakPassword = await fetch(`${baseUrl}/api/auth/change-password`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ current_password: adminPassword, new_password: 'short' })
+  });
+  assert.equal(weakPassword.status, 400);
+
+  const wrongCurrent = await fetch(`${baseUrl}/api/auth/change-password`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ current_password: 'salah-password-panjang', new_password: 'pass1234' })
+  });
+  assert.equal(wrongCurrent.status, 401);
+
+  const changed = await fetch(`${baseUrl}/api/auth/change-password`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ current_password: adminPassword, new_password: 'pass1234' })
+  });
+  assert.equal(changed.status, 200);
+  const meAfterChange = await (await fetch(`${baseUrl}/api/auth/me`, { headers: adminHeaders('sandbox') })).json();
+  assert.equal(meAfterChange.must_change_password, false);
+  const sandboxHealthBeforeKey = await fetch(`${baseUrl}/api/listener/sandbox/health`);
+  assert.equal(sandboxHealthBeforeKey.status, 503);
+
+  const sandboxKeyResponse = await fetch(`${baseUrl}/api/listener-keys`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'Android test device' })
+  });
+  assert.equal(sandboxKeyResponse.status, 201);
+  const sandboxKey = await sandboxKeyResponse.json();
+  assert.match(sandboxKey.key, /^qlk_sandbox_/);
+  assert.equal((await fetch(`${baseUrl}/api/listener/sandbox/health`, {
+    headers: { authorization: `Bearer ${sandboxKey.key}` }
+  })).status, 200);
+  const pairingResponse = await fetch(`${baseUrl}/api/listener-pairings`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'Paired Android', server_url: 'https://gateway.example' })
+  });
+  assert.equal(pairingResponse.status, 201);
+  const pairing = await pairingResponse.json();
+  assert.match(pairing.qr_data_url, /^data:image\/png;base64,/);
+  const pairingPayload = JSON.parse(pairing.pairing_payload);
+  assert.equal(pairingPayload.environment, 'sandbox');
+  assert.equal(pairingPayload.server_url, 'https://gateway.example');
+  const pairingClaim = await fetch(`${baseUrl}/api/listener-pairings/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: pairingPayload.token })
+  });
+  assert.equal(pairingClaim.status, 200);
+  const pairedDevice = await pairingClaim.json();
+  assert.match(pairedDevice.key, /^qlk_sandbox_/);
+  assert.equal(pairedDevice.environment, 'sandbox');
+  assert.equal((await fetch(`${baseUrl}/api/listener/sandbox/health`, {
+    headers: { authorization: `Bearer ${pairedDevice.key}` }
+  })).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/listener-pairings/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: pairingPayload.token })
+  })).status, 410);
+  assert.equal((await fetch(`${baseUrl}/api/listener-pairings`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'Invalid URL', server_url: 'http://gateway.example' })
+  })).status, 400);
+
+  const accountResponse = await fetch(`${baseUrl}/api/accounts`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'BCA Operasional', bank: 'BCA', account_number_masked: '****1234' })
+  });
+  assert.equal(accountResponse.status, 201);
+  const account = await accountResponse.json();
+  assert.equal(account.active, true);
+
+  const duplicateAccount = await fetch(`${baseUrl}/api/accounts`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'BCA Operasional' })
+  });
+  assert.equal(duplicateAccount.status, 409);
+
+  const accountsList = await (await fetch(`${baseUrl}/api/accounts`, { headers: adminHeaders('sandbox') })).json();
+  assert.equal(accountsList.length, 1);
+  assert.equal((await fetch(`${baseUrl}/api/accounts`, { headers: adminHeaders('production') }).then(r => r.json())).length, 0);
+  const listenerAccountsResponse = await fetch(`${baseUrl}/api/listener/sandbox/accounts`, {
+    headers: { authorization: `Bearer ${sandboxKey.key}` }
+  });
+  assert.equal(listenerAccountsResponse.status, 200);
+  assert.deepEqual((await listenerAccountsResponse.json()).map(item => item.id), [account.id]);
+  assert.equal((await fetch(`${baseUrl}/api/listener/sandbox/accounts`)).status, 401);
+  const inactiveAccountResponse = await fetch(`${baseUrl}/api/accounts`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'Rekening Nonaktif' })
+  });
+  assert.equal(inactiveAccountResponse.status, 201);
+  const inactiveAccount = await inactiveAccountResponse.json();
+  assert.equal((await fetch(`${baseUrl}/api/accounts/${inactiveAccount.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ active: false })
+  })).status, 200);
+  const activeListenerAccounts = await (await fetch(`${baseUrl}/api/listener/sandbox/accounts`, {
+    headers: { authorization: `Bearer ${sandboxKey.key}` }
+  })).json();
+  assert.deepEqual(activeListenerAccounts.map(item => item.id), [account.id]);
+
+  const unknownAccount = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      reference: 'unknown-account-tx',
+      amount: 12345,
+      source: 'DANA',
+      occurred_at: '2026-03-01T10:00:00.000Z',
+      account_id: 'tidak-ada'
+    })
+  });
+  assert.equal(unknownAccount.status, 400);
+
+  const profileResponse = await fetch(`${baseUrl}/api/qris-profiles`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'Integration QRIS', payload: 'invalid-static-payload-for-reservation-test' })
+  });
+  assert.equal(profileResponse.status, 201);
+  const profile = await profileResponse.json();
+  const failedOrderResponse = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ invoice_id: 'INV-BAD-QR', amount: 50000, unique_code: 137, qris_id: profile.qris_id })
+  });
+  assert.equal(failedOrderResponse.status, 422);
+
+  const updateProfileResponse = await fetch(`${baseUrl}/api/qris-profiles/${profile.qris_id}`, {
+    method: 'PATCH',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ payload: validStaticQris() })
+  });
+  assert.equal(updateProfileResponse.status, 200);
+  const orderResponse = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ invoice_id: 'INV-LISTENER-1', amount: 50000, unique_code: 137, qris_id: profile.qris_id })
+  });
+  assert.equal(orderResponse.status, 201);
+  const order = await orderResponse.json();
+  assert.equal(order.base_amount, 50000);
+  assert.equal(order.unique_code, 137);
+  assert.equal(order.amount, 50137);
+
+  const collidingOrder = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ invoice_id: 'INV-LISTENER-COLLISION', amount: 50001, unique_code: 136, qris_id: profile.qris_id })
+  });
+  assert.equal(collidingOrder.status, 409);
+
+  const mutationResponse = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${sandboxKey.key}`,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      reference: 'wallet-transaction-123',
+      amount: order.amount,
+      source: 'DANA',
+      occurred_at: '2026-03-01T10:00:00.000Z',
+      account_id: account.id
+    })
+  });
+  assert.equal(mutationResponse.status, 202);
+  const mutation = await mutationResponse.json();
+  assert.equal(mutation.matched, true);
+  assert.equal(mutation.payment_source, 'DANA');
+  assert.equal(mutation.account_id, account.id);
+  const duplicateMutation = await fetch(`${baseUrl}/api/listener/sandbox/mutations`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${sandboxKey.key}`,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      reference: 'wallet-transaction-123',
+      amount: order.amount,
+      source: 'DANA',
+      occurred_at: '2026-03-01T10:00:00.000Z'
+    })
+  });
+  assert.equal(duplicateMutation.status, 200);
+  assert.equal((await duplicateMutation.json()).duplicate, true);
+
+  const dashboardResponse = await fetch(`${baseUrl}/api/dashboard`, { headers: adminHeaders('sandbox') });
+  const dashboard = await dashboardResponse.json();
+  const paidOrder = dashboard.orders.find(item => item.invoice_id === order.invoice_id);
+  assert.equal(paidOrder.status, 'PAID');
+  assert.equal(paidOrder.payment_source, 'DANA');
+  assert.equal(dashboard.listenerKeys.some(item => item.id === sandboxKey.id), true);
+
+  const reusedAmount = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ invoice_id: 'INV-LISTENER-REUSE', amount: 50000, unique_code: 137, qris_id: profile.qris_id })
+  });
+  assert.equal(reusedAmount.status, 201);
+
+  const duplicateInvoice = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ invoice_id: order.invoice_id, amount: 61000, qris_id: profile.qris_id })
+  });
+  assert.equal(duplicateInvoice.status, 409);
+  assert.match((await duplicateInvoice.json()).error, /invoice_id sudah dipakai/);
+
+  const ambiguousAmount = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ invoice_id: 'INV-AMBIGUOUS', amount: '50.000', qris_id: profile.qris_id })
+  });
+  assert.equal(ambiguousAmount.status, 400);
+
+  const removedNotLisRoutes = await Promise.all([
+    fetch(`${baseUrl}/api/notlis-listeners`, { method: 'POST', headers: adminHeaders('sandbox'), body: '{}' }),
+    fetch(`${baseUrl}/user/api/v1/webhook/payment-notification`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}'
+    })
+  ]);
+  for (const response of removedNotLisRoutes) assert.equal(response.status, 404);
+
+
+  const secondProfile = await fetch(`${baseUrl}/api/qris-profiles`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ name: 'Second QRIS', payload: validStaticQris() })
+  });
+  assert.equal(secondProfile.status, 201);
+  const second = await secondProfile.json();
+  assert.equal(second.active, false);
+  const activateSecond = await fetch(`${baseUrl}/api/qris-profiles/${second.qris_id}`, {
+    method: 'PATCH',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ active: true })
+  });
+  assert.equal(activateSecond.status, 200);
+  const profilesAfterActivation = await (await fetch(`${baseUrl}/api/qris-profiles`, { headers: adminHeaders('sandbox') })).json();
+  assert.deepEqual(profilesAfterActivation.filter(item => item.active).map(item => item.qris_id), [second.qris_id]);
+
+  const secondProfileOrder = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ invoice_id: 'INV-SECOND-QRIS', amount: 72000, qris_id: second.qris_id })
+  });
+  assert.equal(secondProfileOrder.status, 201);
+  const blockedByPending = await fetch(`${baseUrl}/api/qris-profiles/${second.qris_id}`, {
+    method: 'DELETE',
+    headers: adminHeaders('sandbox')
+  });
+  assert.equal(blockedByPending.status, 409);
+  assert.match((await blockedByPending.json()).error, /order pending/);
+
+  const productionKeyResponse = await fetch(`${baseUrl}/api/listener-keys`, {
+    method: 'POST',
+    headers: adminHeaders('production'),
+    body: JSON.stringify({ name: 'Android production device' })
+  });
+  assert.equal(productionKeyResponse.status, 201);
+  const productionKey = await productionKeyResponse.json();
+  const sandboxKeyOnProduction = await fetch(`${baseUrl}/api/listener/production/health`, {
+    headers: { authorization: `Bearer ${sandboxKey.key}` }
+  });
+  assert.equal(sandboxKeyOnProduction.status, 401);
+  assert.equal((await fetch(`${baseUrl}/api/listener/production/health`, {
+    headers: { authorization: `Bearer ${productionKey.key}` }
+  })).status, 200);
+  const revokeResponse = await fetch(`${baseUrl}/api/listener-keys/${sandboxKey.id}`, {
+    method: 'DELETE',
+    headers: adminHeaders('sandbox')
+  });
+  assert.equal(revokeResponse.status, 204);
+  assert.notEqual((await fetch(`${baseUrl}/api/listener/sandbox/health`, {
+    headers: { authorization: `Bearer ${sandboxKey.key}` }
+  })).status, 200);
+});

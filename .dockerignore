@@ -1,0 +1,13 @@
+node_modules
+data
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+android
+*.apk
+*.sqlite
+*.sqlite-*
+*.db
+npm-debug.log

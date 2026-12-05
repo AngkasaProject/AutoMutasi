@@ -1,0 +1,7 @@
+node_modules/
+.codebase-memory/
+.env
+data/
+*.db
+*.tsbuildinfo
+android/

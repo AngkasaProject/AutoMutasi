@@ -1,0 +1,270 @@
+import { useCallback } from 'react'
+
+export type Environment = 'sandbox' | 'production'
+
+export interface DashboardData {
+  environment: Environment
+  listener: {
+    endpoint: string
+    health_endpoint: string
+    configured: boolean
+  }
+  stats: { total: number; pending: number; paid: number }
+  orders: Order[]
+  mutations: Mutation[]
+  webhooks: Webhook[]
+  deliveries: Delivery[]
+  qrisProfiles: QrisProfile[]
+  apiKeys: ApiKey[]
+  listenerKeys: ListenerKey[]
+  paymentAudits: PaymentAudit[]
+}
+
+export interface Order {
+  invoice_id: string
+  amount: number
+  base_amount?: number
+  unique_code?: number
+  status: 'PENDING' | 'PAID'
+  expires_at: string
+  paid_at: string | null
+  payment_source: string | null
+  qris_id: string | null
+  qris_name: string | null
+  created_at: string
+}
+
+export interface Account {
+  id: string
+  name: string
+  bank: string | null
+  account_number_masked: string | null
+  active: boolean
+  created_at: string
+}
+
+export interface Mutation {
+  source: string
+  reference: string
+  amount: number
+  occurred_at: string | null
+  received_at: string
+  matched_order_id: string | null
+  account_id: string | null
+  account_name: string | null
+  direction: string
+  balance_after: number | null
+}
+
+export interface Webhook {
+  id: string
+  url: string
+  active: boolean
+}
+
+export interface Delivery {
+  event_id: string
+  url: string
+  status: string
+  attempted_at: string
+}
+
+export interface QrisProfile {
+  qris_id: string
+  name: string
+  active: boolean
+  created_at: string
+}
+
+export interface ApiKey {
+  id: string
+  name: string
+  prefix: string
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface ListenerKey {
+  id: string
+  name: string
+  prefix: string
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface ListenerPairing {
+  id: string
+  name: string
+  environment: Environment
+  expires_at: string
+  qr_data_url: string
+}
+
+export interface PaymentAudit {
+  invoice_id: string
+  admin_username: string
+  previous_status: string
+  new_status: string
+  reason: string
+  created_at: string
+}
+
+export interface CreatedOrder {
+  id: string
+  invoice_id: string
+  amount: number
+  base_amount: number
+  unique_code: number
+  status: string
+  expires_at: string
+  created_at: string
+  environment: Environment
+  qris_id: string
+  qris_name: string
+  qr_data_url: string
+}
+
+export interface Stats {
+  environment: Environment
+  total: number
+  pending: number
+  paid: number
+  paid_amount: number
+}
+
+export interface DailyPoint {
+  day: string
+  total: number
+  paid: number
+  paid_amount: number
+}
+
+export interface Paged<T> {
+  data: T[]
+  next_offset: number | null
+}
+
+export interface ListenerInfo {
+  endpoint: string
+  health_endpoint: string
+  configured: boolean
+  keys: ListenerKey[]
+}
+
+const ENV_KEY = 'qris-dashboard-environment'
+
+export function getEnvironment(): Environment {
+  return localStorage.getItem(ENV_KEY) === 'production' ? 'production' : 'sandbox'
+}
+
+export function setEnvironment(env: Environment) {
+  localStorage.setItem(ENV_KEY, env)
+}
+
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    'x-requested-with': 'qris-dashboard',
+    'x-dashboard-environment': getEnvironment(),
+    ...(options.headers as Record<string, string>)
+  }
+  if (options.body) headers['content-type'] = 'application/json'
+  const response = await fetch(url, { ...options, credentials: 'same-origin', headers })
+  if (response.status === 204) return null as T
+  const data = await response.json()
+  if (!response.ok) throw Object.assign(Error(data.error || `HTTP ${response.status}`), { status: response.status })
+  return data as T
+}
+
+export function useApi() {
+  return useCallback(<T>(url: string, options?: RequestInit) => request<T>(url, options), [])
+}
+
+export const api = {
+  login: (username: string, password: string) =>
+    request<{ username: string; expires_at: string; must_change_password: boolean }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password })
+    }),
+  me: () => request<{ username: string; must_change_password: boolean }>('/api/auth/me'),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST', body: '{}' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+    }),
+  dashboard: () => request<DashboardData>('/api/dashboard'),
+  stats: () => request<Stats>('/api/stats'),
+  daily: (days = 14) => request<{ environment: Environment; days: number; data: DailyPoint[] }>(`/api/daily?days=${days}`),
+  orders: (limit = 50) => request<Paged<Order>>(`/api/orders?limit=${limit}`),
+  mutations: (limit = 50, accountId?: string) =>
+    request<Paged<Mutation>>(`/api/mutations?limit=${limit}${accountId ? `&account_id=${encodeURIComponent(accountId)}` : ''}`),
+  deliveries: (limit = 50) => request<Paged<Delivery>>(`/api/deliveries?limit=${limit}`),
+  qrisProfiles: (limit = 100) => request<QrisProfile[]>(`/api/qris-profiles?limit=${limit}`),
+  webhooks: () => request<Webhook[]>('/api/webhooks'),
+  apiKeys: () => request<ApiKey[]>('/api/keys'),
+  listenerKeys: () => request<ListenerKey[]>('/api/listener-keys'),
+  listenerInfo: () => request<ListenerInfo>('/api/listener'),
+  accounts: () => request<Account[]>('/api/accounts'),
+  createAccount: (body: Record<string, unknown>) =>
+    request<Account>('/api/accounts', { method: 'POST', body: JSON.stringify(body) }),
+  updateAccount: (id: string, body: Record<string, unknown>) =>
+    request<{ ok: boolean }>(`/api/accounts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body)
+    }),
+  deleteAccount: (id: string) =>
+    request<void>(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createOrder: (body: Record<string, unknown>) =>
+    request<CreatedOrder>('/api/orders', { method: 'POST', body: JSON.stringify(body) }),
+  markPaid: (invoiceId: string) =>
+    request<{ ok: boolean }>(`/api/orders/${encodeURIComponent(invoiceId)}/mark-paid`, {
+      method: 'POST',
+      body: '{}'
+    }),
+  // QRIS profiles
+  createQrisProfile: (name: string, payload: string) =>
+    request<{ qris_id: string; active: boolean; name: string }>('/api/qris-profiles', {
+      method: 'POST',
+      body: JSON.stringify({ name, payload })
+    }),
+  updateQrisProfile: (id: string, body: Record<string, unknown>) =>
+    request<{ ok: boolean }>(`/api/qris-profiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body)
+    }),
+  deleteQrisProfile: (id: string) =>
+    request<void>(`/api/qris-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Webhooks
+  createWebhook: (url: string, secret: string) =>
+    request<{ id: string; url: string; active: boolean }>('/api/webhooks', {
+      method: 'POST',
+      body: JSON.stringify({ url, secret })
+    }),
+  toggleWebhook: (id: string, active: boolean) =>
+    request<{ id: string; active: boolean }>(`/api/webhooks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active })
+    }),
+  deleteWebhook: (id: string) =>
+    request<void>(`/api/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // API keys
+  createApiKey: (name: string) =>
+    request<{ id: string; name: string; prefix: string; key: string }>('/api/keys', {
+      method: 'POST',
+      body: JSON.stringify({ name })
+    }),
+  deleteApiKey: (id: string) => request<void>(`/api/keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Listener keys
+  createListenerKey: (name: string) =>
+    request<{ id: string; name: string; prefix: string; key: string }>('/api/listener-keys', {
+      method: 'POST',
+      body: JSON.stringify({ name })
+    }),
+  createListenerPairing: (name: string, serverUrl: string) =>
+    request<ListenerPairing>('/api/listener-pairings', {
+      method: 'POST',
+      body: JSON.stringify({ name, server_url: serverUrl })
+    }),
+  deleteListenerKey: (id: string) =>
+    request<void>(`/api/listener-keys/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
