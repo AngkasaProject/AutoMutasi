@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS orders (
  account_bank TEXT,
  account_number TEXT,
  checkout_return_url TEXT,
+ source TEXT NOT NULL DEFAULT 'dashboard',
  UNIQUE(environment, invoice_id)
 );
 
@@ -52,7 +53,9 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
  url TEXT NOT NULL,
  status TEXT NOT NULL,
  attempted_at TEXT NOT NULL,
- environment TEXT NOT NULL DEFAULT 'sandbox'
+ environment TEXT NOT NULL DEFAULT 'sandbox',
+ invoice_id TEXT,
+ error_detail TEXT
 );
 
 CREATE TABLE IF NOT EXISTS admins (

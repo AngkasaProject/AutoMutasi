@@ -17,7 +17,7 @@ import {
   TableRow
 } from '@/components/ui/table'
 import { useState } from 'react'
-import { api, type Account, type ListenerInfo, type Mutation } from '@/lib/api'
+import { api, type Account, type ListenerEvent, type ListenerInfo, type Mutation } from '@/lib/api'
 import { useQuery } from '@/hooks/use-query'
 
 const money = (value: number) =>
@@ -25,6 +25,15 @@ const money = (value: number) =>
 
 const formatTime = (value: string | null) =>
   value ? new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
+
+const listenerStage: Record<string, string> = {
+  notification_received: 'Notifikasi diterima perangkat',
+  parser_rejected: 'Notifikasi tidak dikenali parser',
+  delivery_queued: 'Masuk antrean kirim',
+  delivery_succeeded: 'Server menerima mutasi',
+  delivery_unmatched: 'Terkirim, pesanan tidak cocok',
+  delivery_failed: 'Pengiriman gagal'
+}
 
 export function MutationsView() {
   const [accountFilter, setAccountFilter] = useState('all')
@@ -35,7 +44,9 @@ export function MutationsView() {
   )
   const listenerQuery = useQuery<ListenerInfo>(() => api.listenerInfo(), [], 30000)
   const accountsQuery = useQuery<Account[]>(() => api.accounts(), [], 30000)
+  const listenerEventsQuery = useQuery<{ data: ListenerEvent[] }>(() => api.listenerEvents(100), [], 5000)
   const mutations = mutationsQuery.data?.data ?? []
+  const listenerEvents = listenerEventsQuery.data?.data ?? []
   const listener = listenerQuery.data
   const accounts = accountsQuery.data ?? []
 
@@ -66,6 +77,49 @@ export function MutationsView() {
             >
               Salin URL
             </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Log aplikasi mobile</CardTitle>
+          <CardDescription>
+            Tahap pembacaan notifikasi dan hasil pengiriman listener Android. Log otomatis diperbarui tiap 5 detik.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Waktu</TableHead>
+                  <TableHead>Perangkat</TableHead>
+                  <TableHead>Sumber</TableHead>
+                  <TableHead>Nominal</TableHead>
+                  <TableHead>Tahap / hasil</TableHead>
+                  <TableHead>Detail</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {listenerEvents.length === 0 ? (
+                  <TableRow><TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                    Belum ada log mobile. Log muncul setelah aplikasi diperbarui dan berhasil tersambung ke server.
+                  </TableCell></TableRow>
+                ) : listenerEvents.map(event => (
+                  <TableRow key={event.id}>
+                    <TableCell className="text-xs">{formatTime(event.created_at)}</TableCell>
+                    <TableCell><code className="text-xs">{event.device_id.slice(0, 8)}</code></TableCell>
+                    <TableCell>{event.source ?? '—'}</TableCell>
+                    <TableCell>{event.amount ? money(event.amount) : '—'}</TableCell>
+                    <TableCell><Badge variant={event.stage === 'delivery_failed' || event.stage === 'parser_rejected' ? 'destructive' : 'secondary'}>
+                      {listenerStage[event.stage] ?? event.stage}
+                    </Badge></TableCell>
+                    <TableCell className="max-w-48 truncate text-xs">{event.detail ?? event.reference ?? '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
         </CardContent>
       </Card>

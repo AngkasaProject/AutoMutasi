@@ -15,7 +15,7 @@ data class ParsedPayment(
 object NotificationParser {
   private val amountPattern = Regex("""(?:Rp\.?|IDR)\s*([0-9][0-9.,]*)""", RegexOption.IGNORE_CASE)
   private val inboundPattern = Regex(
-    """\b(masuk|diterima|menerima|received|incoming|credited|credit|pembayaran masuk|payment received)\b""",
+    """\b(masuk|diterima|menerima|received|incoming|credited|credit|pembayaran masuk|pembayaran(?:\s+\w+){0,4}\s+diterima|payment received)\b""",
     RegexOption.IGNORE_CASE
   )
   private val successPattern = Regex(
@@ -32,7 +32,7 @@ object NotificationParser {
   )
 
   fun parse(notification: StatusBarNotification, text: String): ParsedPayment? {
-    if (failurePattern.containsMatchIn(text) || !successPattern.containsMatchIn(text) || !inboundPattern.containsMatchIn(text)) return null
+    if (rejectionReason(text) != null) return null
     val structured = runCatching { JSONObject(text) }.getOrNull()
     val amount = structured?.opt("amount")?.let(::parseAmount)
       ?: amountPattern.find(text)?.groupValues?.getOrNull(1)?.let(::parseAmount)
@@ -50,6 +50,16 @@ object NotificationParser {
       source?.take(100),
       timestamp ?: Instant.ofEpochMilli(notification.postTime).toString()
     )
+  }
+
+  fun rejectionReason(text: String): String? = when {
+    failurePattern.containsMatchIn(text) -> "failure_keyword"
+    !successPattern.containsMatchIn(text) -> "success_keyword_missing"
+    !inboundPattern.containsMatchIn(text) -> "inbound_keyword_missing"
+    amountPattern.find(text) == null && runCatching {
+      JSONObject(text).opt("amount")?.let(::parseAmount)
+    }.getOrNull() == null -> "amount_missing"
+    else -> null
   }
 
   private fun parseAmount(value: Any): Long? = when (value) {

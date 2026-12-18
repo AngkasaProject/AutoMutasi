@@ -17,6 +17,7 @@ CREATE TABLE orders (
  qris_payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING',
  expires_at TEXT NOT NULL, paid_at TEXT, created_at TEXT NOT NULL,
  environment TEXT NOT NULL DEFAULT 'sandbox', payment_source TEXT, qris_id TEXT, qris_name TEXT,
+ source TEXT NOT NULL DEFAULT 'dashboard',
  UNIQUE(environment, invoice_id)
 )`;
 const mutationsSchema = `
@@ -37,7 +38,8 @@ CREATE TABLE IF NOT EXISTS webhook_configs (
 );
 CREATE TABLE IF NOT EXISTS webhook_deliveries (
  id TEXT PRIMARY KEY, event_id TEXT NOT NULL, url TEXT NOT NULL,
- status TEXT NOT NULL, attempted_at TEXT NOT NULL, environment TEXT NOT NULL DEFAULT 'sandbox'
+ status TEXT NOT NULL, attempted_at TEXT NOT NULL, environment TEXT NOT NULL DEFAULT 'sandbox',
+ invoice_id TEXT, error_detail TEXT
 );
 CREATE TABLE IF NOT EXISTS admins (
  id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, created_at TEXT NOT NULL
@@ -81,8 +83,8 @@ function migrateLegacyOrders() {
   db.transaction(() => {
     db.exec('ALTER TABLE orders RENAME TO orders_legacy');
     db.exec(ordersSchema);
-    db.exec(`INSERT INTO orders (id,invoice_id,amount,qris_payload,status,expires_at,paid_at,created_at,environment,payment_source)
-      SELECT id,invoice_id,amount,qris_payload,status,expires_at,paid_at,created_at,'sandbox',NULL FROM orders_legacy`);
+    db.exec(`INSERT INTO orders (id,invoice_id,amount,qris_payload,status,expires_at,paid_at,created_at,environment,payment_source,source)
+      SELECT id,invoice_id,amount,qris_payload,status,expires_at,paid_at,created_at,'sandbox',NULL,'dashboard' FROM orders_legacy`);
     db.exec('DROP TABLE orders_legacy');
   })();
 }
@@ -243,6 +245,33 @@ CREATE INDEX IF NOT EXISTS idx_checkout_sessions_expiry
  ON checkout_sessions(status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_checkout_sessions_environment_created
  ON checkout_sessions(environment, source, created_at DESC);
+`);
+  },
+  // 11: distinguish API-created orders from manually created dashboard orders.
+  () => {
+    ensureColumn('orders', 'source', "TEXT NOT NULL DEFAULT 'dashboard'");
+  },
+  // 12: retain webhook invoice and safe failure context for delivery history.
+  () => {
+    ensureColumn('webhook_deliveries', 'invoice_id', 'TEXT');
+    ensureColumn('webhook_deliveries', 'error_detail', 'TEXT');
+  },
+  // 13: capture Android listener stages, including notifications rejected before mutation delivery.
+  () => {
+    db.exec(`
+CREATE TABLE IF NOT EXISTS listener_events (
+ id TEXT PRIMARY KEY,
+ environment TEXT NOT NULL,
+ device_id TEXT NOT NULL,
+ stage TEXT NOT NULL,
+ source TEXT,
+ reference TEXT,
+ amount INTEGER,
+ detail TEXT,
+ created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_listener_events_environment_created
+ ON listener_events(environment, created_at DESC);
 `);
   }
 ];

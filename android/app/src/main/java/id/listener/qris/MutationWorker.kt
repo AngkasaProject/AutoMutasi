@@ -56,20 +56,40 @@ class MutationWorker(context: Context, params: WorkerParameters) : Worker(contex
             android.util.Log.e(TAG, "Listener returned an invalid success response", error)
             return Result.failure()
           }
+          val matched = response.optBoolean("matched")
           ListenerActivityLog.recordDelivered(
             applicationContext,
             reference,
-            response.optBoolean("matched"),
+            matched,
             java.time.Instant.now().toString()
+          )
+          ListenerEventReporter.report(
+            applicationContext,
+            environment,
+            if (matched) "delivery_succeeded" else "delivery_unmatched",
+            source,
+            reference,
+            amount,
+            if (matched) null else "Mutasi diterima server, tidak ada tepat satu order yang cocok"
           )
           Result.success()
         }
         // Revoked or wrong key: retrying can never succeed, so drop the delivery.
-        status == 401 || status == 403 -> Result.failure()
-        status == 408 || status == 429 || status >= 500 -> Result.retry()
-        else -> Result.failure()
+        status == 401 || status == 403 -> {
+          ListenerEventReporter.report(applicationContext, environment, "delivery_failed", source, reference, amount, "HTTP $status: kredensial ditolak")
+          Result.failure()
+        }
+        status == 408 || status == 429 || status >= 500 -> {
+          ListenerEventReporter.report(applicationContext, environment, "delivery_failed", source, reference, amount, "HTTP $status: akan dicoba ulang")
+          Result.retry()
+        }
+        else -> {
+          ListenerEventReporter.report(applicationContext, environment, "delivery_failed", source, reference, amount, "HTTP $status")
+          Result.failure()
+        }
       }
-    } catch (_: java.io.IOException) {
+    } catch (error: java.io.IOException) {
+      ListenerEventReporter.report(applicationContext, environment, "delivery_failed", source, reference, amount, error.javaClass.simpleName)
       Result.retry()
     } finally {
       connection.disconnect()

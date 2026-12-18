@@ -77,6 +77,7 @@ class MainActivity : Activity() {
   private var activityListView: LinearLayout? = null
   private var checklistPanelView: LinearLayout? = null
   private var accountOptions = listOf("" to "Rekening aktif default")
+  private var activateListenerAfterNotificationPermission = false
 
   private val queueRefresh = object : Runnable {
     override fun run() {
@@ -100,9 +101,38 @@ class MainActivity : Activity() {
     render("home")
   }
 
+  @Deprecated("Use Activity Result APIs")
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != NOTIFICATION_PERMISSION_REQUEST) return
+    val shouldActivate = activateListenerAfterNotificationPermission
+    activateListenerAfterNotificationPermission = false
+    if (!shouldActivate) return
+    if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+      activateListener()
+    } else {
+      Toast.makeText(this, "Izin notifikasi diperlukan untuk menampilkan status listener.", Toast.LENGTH_LONG).show()
+      openAppNotificationSettings()
+      render("home")
+    }
+  }
+
   override fun onResume() {
     super.onResume()
     if (!::content.isInitialized) return
+    if (activateListenerAfterNotificationPermission) {
+      activateListenerAfterNotificationPermission = false
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+      ) {
+        activateListener()
+      } else {
+        Toast.makeText(this, "Izin notifikasi diperlukan untuk menampilkan status listener.", Toast.LENGTH_LONG).show()
+        openAppNotificationSettings()
+        render("home")
+      }
+      return
+    }
     when (page) {
       "home" -> render("home")
       "settings" -> refreshChecklistPanel()
@@ -256,10 +286,12 @@ class MainActivity : Activity() {
               Toast.makeText(this@MainActivity, "Pilih minimal satu aplikasi pada Managed Apps.", Toast.LENGTH_LONG).show()
               render("managed-apps")
             }
-            else -> {
-              prefs.edit().putBoolean(ListenerConfig.LISTENER_ENABLED, true).apply()
-              render("home")
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+              checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> {
+              activateListenerAfterNotificationPermission = true
+              requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
             }
+            else -> activateListener()
           }
         }
         styleListenerSwitch()
@@ -1003,6 +1035,27 @@ class MainActivity : Activity() {
     ) { render("settings") })
   }
 
+  private fun activateListener() {
+    ListenerConfig.preferences(this).edit().putBoolean(ListenerConfig.LISTENER_ENABLED, true).apply()
+    runCatching {
+      startService(Intent(this, PaymentNotificationService::class.java).apply {
+        action = PaymentNotificationService.ACTION_SHOW_STATUS
+      })
+    }.onFailure {
+      android.util.Log.e("QrisListenerHome", "Could not show listener status notification", it)
+    }
+    render("home")
+  }
+
+  private fun openAppNotificationSettings() {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+    } else {
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+    }
+    startActivity(intent)
+  }
+
   private fun openNotificationSettings() {
     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
   }
@@ -1225,6 +1278,7 @@ class MainActivity : Activity() {
   private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
   companion object {
+    private const val NOTIFICATION_PERMISSION_REQUEST = 42
     private val BG = Color.rgb(9, 14, 28)
     private val SURFACE = Color.rgb(20, 28, 46)
     private val SURFACE_ALT = Color.rgb(38, 45, 70)

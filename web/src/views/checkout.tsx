@@ -169,6 +169,18 @@ export function CheckoutView({ token }: { token: string }) {
               <div><dt className="text-muted-foreground">Metode pembayaran</dt><dd className="font-medium">{paymentMethodLabel}</dd></div>
               <div><dt className="text-muted-foreground">Dibuat</dt><dd>{formatDate(checkout.created_at)}</dd></div>
               <div><dt className="text-muted-foreground">Batas pembayaran</dt><dd>{formatDate(checkout.expires_at)}</dd></div>
+              {checkout.payment_method && (checkout.unique_code ?? 0) > 0 ? (
+                <>
+                  <div>
+                    <dt className="text-muted-foreground">Nominal dasar</dt>
+                    <dd>{money(checkout.base_amount ?? checkout.amount - (checkout.unique_code ?? 0))}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Kode unik</dt>
+                    <dd>+{money(checkout.unique_code ?? 0)}</dd>
+                  </div>
+                </>
+              ) : null}
               <div className="flex items-center justify-between gap-3 border-t pt-3" style={{ borderColor: `${brand.accent_color}35` }}>
                 <dt className="font-medium">
                   {!checkout.payment_method
@@ -180,7 +192,7 @@ export function CheckoutView({ token }: { token: string }) {
             </dl>
             {!checkout.payment_method && !checkout.fixed_amount && checkout.status === 'PENDING' ? (
               <p className="text-muted-foreground text-xs">
-                Jika memilih QRIS, kode unik 1–999 akan ditambahkan ke total pembayaran.
+                Metode QRIS maupun transfer rekening menambahkan kode unik 1–999 ke total pembayaran.
               </p>
             ) : null}
             <Badge

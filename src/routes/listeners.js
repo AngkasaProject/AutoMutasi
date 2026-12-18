@@ -7,6 +7,46 @@ const { dispatchWebhooks } = require('../lib/webhooks');
 const router = createRouter();
 
 router.get('/:environment/health', listener, (req, res) => res.json({ status: 'ok', environment: req.environment }));
+router.post('/:environment/events', listener, async (req, res) => {
+  const { device_id, events } = req.body || {};
+  if (typeof device_id !== 'string' || !/^[a-f0-9-]{16,64}$/i.test(device_id)
+    || !Array.isArray(events) || events.length < 1 || events.length > 20) {
+    return res.status(400).json({ error: 'device_id dan 1-20 events valid wajib diisi' });
+  }
+  const stages = new Set(['notification_received', 'parser_rejected', 'delivery_queued', 'delivery_succeeded', 'delivery_unmatched', 'delivery_failed']);
+  const received = now();
+  const statements = [];
+  for (const event of events) {
+    if (!event || !stages.has(event.stage)
+      || (event.source !== undefined && (typeof event.source !== 'string' || event.source.length > 100))
+      || (event.reference !== undefined && (typeof event.reference !== 'string' || event.reference.length > 160))
+      || (event.amount !== undefined && (!Number.isSafeInteger(event.amount) || event.amount < 1))
+      || (event.detail !== undefined && (typeof event.detail !== 'string' || event.detail.length > 160))) {
+      return res.status(400).json({ error: 'event tidak valid' });
+    }
+    statements.push({
+      sql: `INSERT INTO listener_events (id,environment,device_id,stage,source,reference,amount,detail,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`,
+      values: [crypto.randomUUID(), req.environment, device_id, event.stage,
+        event.source || null, event.reference || null, event.amount || null, event.detail || null, received]
+    });
+  }
+  try {
+    await db.batch([
+      ...statements,
+      {
+        sql: `DELETE FROM listener_events WHERE environment=? AND id NOT IN (
+          SELECT id FROM listener_events WHERE environment=? ORDER BY created_at DESC LIMIT 20000
+        )`,
+        values: [req.environment, req.environment]
+      }
+    ]);
+    return res.status(202).json({ received: true, count: statements.length });
+  } catch (error) {
+    console.error('Gagal menyimpan event listener', error);
+    return res.status(500).json({ error: 'Gagal menyimpan log listener' });
+  }
+});
 router.get('/:environment/accounts', listener, async (req, res) => {
   const accounts = await db.prepare(
     'SELECT id,name,bank,account_number_masked FROM accounts WHERE environment=? AND active=1 ORDER BY created_at'
@@ -93,7 +133,7 @@ async function receiveMutation(req, res) {
         account_id: match.account_id, account_name: match.account_name, account_bank: match.account_bank,
         verification_method: 'android_listener'
       };
-      await dispatchWebhooks(event, environment);
+      if (match.source === 'api') await dispatchWebhooks(event, environment);
     }
     res.status(202).json({
       received: true, matched: Boolean(match), invoice_id: match?.invoice_id || null,

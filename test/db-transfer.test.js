@@ -54,7 +54,7 @@ test('SQLite export and D1 data import preserve values in the current schema', a
     });
     assert.equal(destination.prepare('SELECT account_number FROM accounts WHERE id=?').get('account-1').account_number, '1234567890');
     assert.equal(destination.prepare('SELECT invoice_id FROM checkout_sessions WHERE id=?').get('checkout-1').invoice_id, 'PL-TRANSFER-1');
-    assert.equal(destination.pragma('user_version', { simple: true }), 10);
+    assert.equal(destination.pragma('user_version', { simple: true }), 13);
   } finally {
     destination.close();
   }

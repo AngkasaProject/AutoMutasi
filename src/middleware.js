@@ -40,6 +40,8 @@ async function requireApiKey(req, res, next) {
   if (!key || !record) return res.status(401).json({ error: 'API key tidak valid' });
   await db.prepare('UPDATE api_keys SET last_used_at=? WHERE id=?').run(now(), record.id);
   req.environment = record.environment;
+  req.apiKey = record.id;
+  req.orderSource = 'api';
   next();
 }
 

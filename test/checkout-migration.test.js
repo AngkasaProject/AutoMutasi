@@ -39,6 +39,7 @@ test('migration adds hosted checkout storage to existing databases', t => {
   assert.ok(migrated.tables.includes('checkout_sessions'));
   assert.ok(migrated.tables.includes('checkout_return_origins'));
   assert.ok(migrated.tables.includes('checkout_brand_profiles'));
+  assert.ok(migrated.tables.includes('listener_events'));
   assert.ok(migrated.columns.includes('checkout_return_url'));
   assert.ok(migrated.profileColumns.includes('source_image_key'));
 });

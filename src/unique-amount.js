@@ -1,9 +1,10 @@
 const crypto = require('node:crypto');
 
 class UniqueAmountAllocationError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code = null) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -18,7 +19,11 @@ function chooseUniqueCode(baseAmount, usedAmounts, customCode, randomInt = crypt
       throw new UniqueAmountAllocationError(400, 'unique_code harus berupa bilangan bulat dari 1 sampai 999');
     }
     if (used.has(baseAmount + customCode)) {
-      throw new UniqueAmountAllocationError(409, 'Nominal akhir sudah dipakai order pending lain di environment ini');
+      throw new UniqueAmountAllocationError(
+        409,
+        'Nominal akhir sudah dipakai order pending lain di environment ini',
+        'UNIQUE_AMOUNT_CONFLICT',
+      );
     }
     return customCode;
   }
@@ -28,7 +33,11 @@ function chooseUniqueCode(baseAmount, usedAmounts, customCode, randomInt = crypt
     const candidate = 1 + ((start + offset) % 999);
     if (!used.has(baseAmount + candidate)) return candidate;
   }
-  throw new UniqueAmountAllocationError(409, 'Semua kode unik 1 sampai 999 sedang dipakai; coba lagi setelah order lain selesai');
+  throw new UniqueAmountAllocationError(
+    409,
+    'Semua kode unik 1 sampai 999 sedang dipakai; coba lagi setelah order lain selesai',
+    'UNIQUE_AMOUNT_CONFLICT',
+  );
 }
 
 module.exports = { UniqueAmountAllocationError, chooseUniqueCode };

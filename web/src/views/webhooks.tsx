@@ -149,7 +149,7 @@ export function WebhooksView() {
           <Card>
             <CardHeader>
               <CardTitle>Delivery History</CardTitle>
-              <CardDescription>Hasil pengiriman event webhook untuk lingkungan aktif.</CardDescription>
+              <CardDescription>Hasil webhook invoice API yang lunas. `REJECTED_REDIRECT` berarti URL penerima mengalihkan request; gunakan URL final.</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="rounded-lg border">
@@ -170,7 +170,11 @@ export function WebhooksView() {
                         <TableRow key={d.event_id + d.attempted_at}>
                           <TableCell><code className="text-xs">{d.event_id.slice(0, 12)}…</code></TableCell>
                           <TableCell className="max-w-[180px] truncate text-xs">{d.url}</TableCell>
-                          <TableCell><Badge variant={d.status === 'DELIVERED' ? 'default' : 'outline'}>{d.status}</Badge></TableCell>
+                          <TableCell>
+                            <Badge variant={d.status === 'DELIVERED' ? 'default' : 'outline'}>{d.status}</Badge>
+                            {d.error_detail ? <p className="mt-1 text-xs text-muted-foreground">Tujuan: {d.error_detail}</p> : null}
+                            {d.invoice_id ? <p className="mt-1 text-xs text-muted-foreground">Invoice: {d.invoice_id}</p> : null}
+                          </TableCell>
                           <TableCell className="text-xs">{formatDate(d.attempted_at)}</TableCell>
                         </TableRow>
                       ))

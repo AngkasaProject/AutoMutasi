@@ -310,6 +310,26 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   });
   assert.equal(unknownAccount.status, 400);
 
+  const deviceId = '2a3c4d5e-6f70-4a8b-9c01-234567890abc';
+  const listenerEventsResponse = await fetch(`${baseUrl}/api/listener/sandbox/events`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sandboxKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ device_id: deviceId, events: [
+      { stage: 'notification_received', source: 'DANA', detail: 'id.listener.app · 120 chars' },
+      { stage: 'parser_rejected', source: 'DANA', detail: 'success_keyword_missing' }
+    ] })
+  });
+  assert.equal(listenerEventsResponse.status, 202);
+  assert.equal((await listenerEventsResponse.json()).count, 2);
+  assert.equal((await fetch(`${baseUrl}/api/listener-events?limit=10`, {
+    headers: adminHeaders('sandbox')
+  }).then(response => response.json())).data.length, 2);
+  const protectedEventsResponse = await fetch(`${baseUrl}/api/listener/sandbox/events`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ device_id: deviceId, events: [{ stage: 'notification_received' }] })
+  });
+  assert.equal(protectedEventsResponse.status, 401);
+
   const profileResponse = await fetch(`${baseUrl}/api/qris-profiles`, {
     method: 'POST',
     headers: adminHeaders('sandbox'),
@@ -398,6 +418,12 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(paidOrder.status, 'PAID');
   assert.equal(paidOrder.payment_source, 'DANA');
   assert.equal(dashboard.listenerKeys.some(item => item.id === sandboxKey.id), true);
+  assert.equal(dashboard.listenerEvents.length, 2);
+  assert.deepEqual(dashboard.listenerEvents.map(event => event.stage), ['notification_received', 'parser_rejected']);
+  assert.equal(dashboard.listenerEvents[0].device_id, deviceId);
+  assert.equal((await fetch(`${baseUrl}/api/listener-events?limit=10`, {
+    headers: adminHeaders('sandbox')
+  }).then(response => response.json())).data.length, 2);
 
   const accountOrderResponse = await fetch(`${baseUrl}/api/orders`, {
     method: 'POST',
@@ -412,8 +438,9 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(accountOrderResponse.status, 201);
   const accountOrder = await accountOrderResponse.json();
   assert.equal(accountOrder.payment_method, 'account');
-  assert.equal(accountOrder.amount, 65000);
-  assert.equal(accountOrder.unique_code, 0);
+  assert.equal(accountOrder.base_amount, 65000);
+  assert.ok(accountOrder.unique_code >= 1 && accountOrder.unique_code <= 999);
+  assert.equal(accountOrder.amount, 65000 + accountOrder.unique_code);
   assert.equal(accountOrder.qris_id, null);
   assert.equal(accountOrder.qr_data_url, null);
   assert.equal(accountOrder.account_number, '1234567890');
@@ -459,7 +486,7 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal((await fetch(`${baseUrl}/api/webhooks/${webhook.id}`, {
     method: 'PATCH',
     headers: adminHeaders('sandbox'),
-    body: JSON.stringify({ active: false })
+    body: JSON.stringify({ active: true })
   })).status, 200);
   const returnOrigin = 'https://shop.example.test';
   const returnOriginResponse = await fetch(`${baseUrl}/api/checkout-return-origins`, {
@@ -563,6 +590,45 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(publicQrisStatusResponse.status, 200);
   assert.equal('qr_data_url' in await publicQrisStatusResponse.json(), false);
 
+  const cancellableOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-CANCEL',
+      amount: 879000,
+      unique_code: 137,
+      qris_id: profile.qris_id
+    })
+  });
+  assert.equal(cancellableOrderResponse.status, 201);
+  const cancellableOrder = await cancellableOrderResponse.json();
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/orders/${cancellableOrder.invoice_id}/cancel`,
+    { method: 'POST' }
+  )).status, 401);
+  const cancelledOrderResponse = await fetch(
+    `${baseUrl}/api/v1/orders/${cancellableOrder.invoice_id}/cancel`,
+    { method: 'POST', headers: apiHeaders, body: '{}' }
+  );
+  assert.equal(cancelledOrderResponse.status, 200);
+  assert.equal((await cancelledOrderResponse.json()).status, 'EXPIRED');
+  const repeatedCancelResponse = await fetch(
+    `${baseUrl}/api/v1/orders/${cancellableOrder.invoice_id}/cancel`,
+    { method: 'POST', headers: apiHeaders, body: '{}' }
+  );
+  assert.equal(repeatedCancelResponse.status, 200);
+  const replacementOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-CANCEL-REPLACEMENT',
+      amount: 879000,
+      unique_code: 137,
+      qris_id: profile.qris_id
+    })
+  });
+  assert.equal(replacementOrderResponse.status, 201);
+
   const publicAccountOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
     method: 'POST',
     headers: { ...apiHeaders, 'content-type': 'application/json' },
@@ -577,13 +643,61 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const publicAccountOrder = await publicAccountOrderResponse.json();
   assert.equal(publicAccountOrder.payment_method, 'account');
   assert.equal(publicAccountOrder.account_number, '1234567890');
-  assert.equal(publicAccountOrder.unique_code, 0);
+  assert.equal(publicAccountOrder.base_amount, 71000);
+  assert.ok(publicAccountOrder.unique_code >= 1 && publicAccountOrder.unique_code <= 999);
+  assert.equal(publicAccountOrder.amount, 71000 + publicAccountOrder.unique_code);
   assert.equal(publicAccountOrder.qr_data_url, null);
   const encryptedOrderDb = new Database(path.join(tempDir, 'gateway.sqlite'), { readonly: true });
   const storedOrderAccountNumber = encryptedOrderDb.prepare('SELECT account_number FROM orders WHERE id=?')
     .get(publicAccountOrder.id).account_number;
   assert.match(storedOrderAccountNumber, /^enc:v1:/);
   encryptedOrderDb.close();
+  const customAccountOrderResponse = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-ACCOUNT-CUSTOM',
+      amount: 901234,
+      unique_code: 321,
+      payment_method: 'account',
+      account_id: account.id
+    })
+  });
+  assert.equal(customAccountOrderResponse.status, 201);
+  const customAccountOrder = await customAccountOrderResponse.json();
+  assert.equal(customAccountOrder.base_amount, 901234);
+  assert.equal(customAccountOrder.unique_code, 321);
+  assert.equal(customAccountOrder.amount, 901555);
+  const duplicateCustomAmount = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-ACCOUNT-CUSTOM-COLLISION',
+      amount: 901234,
+      unique_code: 321,
+      payment_method: 'account',
+      account_id: account.id
+    })
+  });
+  assert.equal(duplicateCustomAmount.status, 409);
+  assert.equal((await duplicateCustomAmount.json()).code, 'UNIQUE_AMOUNT_CONFLICT');
+  const releasedCustomAmount = await fetch(
+    `${baseUrl}/api/v1/orders/${customAccountOrder.invoice_id}/cancel`,
+    { method: 'POST', headers: apiHeaders, body: '{}' }
+  );
+  assert.equal(releasedCustomAmount.status, 200);
+  const reusedCustomAmount = await fetch(`${baseUrl}/api/v1/orders`, {
+    method: 'POST',
+    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoice_id: 'INV-API-ACCOUNT-CUSTOM-REUSED',
+      amount: 901234,
+      unique_code: 321,
+      payment_method: 'account',
+      account_id: account.id
+    })
+  });
+  assert.equal(reusedCustomAmount.status, 201);
   const rejectedHostedOrder = await fetch(`${baseUrl}/api/v1/orders`, {
     method: 'POST',
     headers: { ...apiHeaders, 'content-type': 'application/json' },
@@ -613,6 +727,9 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(hostedAccountOrderResponse.status, 201);
   const hostedAccountOrder = await hostedAccountOrderResponse.json();
   assert.equal(hostedAccountOrder.checkout_mode, 'hosted');
+  assert.equal(hostedAccountOrder.base_amount, 72000);
+  assert.ok(hostedAccountOrder.unique_code >= 1 && hostedAccountOrder.unique_code <= 999);
+  assert.equal(hostedAccountOrder.amount, 72000 + hostedAccountOrder.unique_code);
   assert.ok(hostedAccountOrder.checkout_url.startsWith('https://gateway.example.test/#/pay/'));
   const initialCheckoutToken = hostedAccountOrder.checkout_url.split('/').pop();
   assert.match(initialCheckoutToken, /^[a-f0-9]{64}$/);
@@ -630,7 +747,7 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(initialCheckoutPage.headers.get('referrer-policy'), 'no-referrer');
   const initialCheckoutDetails = await initialCheckoutPage.json();
   assert.equal(initialCheckoutDetails.status, 'PENDING');
-  assert.equal(initialCheckoutDetails.amount, 72000);
+  assert.equal(initialCheckoutDetails.amount, hostedAccountOrder.amount);
   assert.equal(initialCheckoutDetails.payment_method, 'account');
   assert.equal(initialCheckoutDetails.account_number, '1234567890');
   assert.equal(initialCheckoutDetails.brand.merchant_name, 'Toko Contoh');
@@ -738,13 +855,15 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   assert.equal(selectedTransferResponse.status, 200, `${await selectedTransferResponse.clone().text()} ${serverOutput}`);
   const selectedTransferPage = await (await fetch(`${baseUrl}/api/public/checkout/${selectableToken}`)).json();
   assert.equal(selectedTransferPage.payment_method, 'account');
-  assert.equal(selectedTransferPage.amount, 83500);
+  assert.equal(selectedTransferPage.base_amount, 83500);
+  assert.ok(selectedTransferPage.unique_code >= 1 && selectedTransferPage.unique_code <= 999);
+  assert.equal(selectedTransferPage.amount, 83500 + selectedTransferPage.unique_code);
   assert.equal(selectedTransferPage.account_number, '1234567890');
   const selectableOrderStatus = await (await fetch(`${baseUrl}/api/v1/orders/INV-HOSTED-SELECT`, {
     headers: apiHeaders
   })).json();
   assert.equal(selectableOrderStatus.payment_method, 'account');
-  assert.equal(selectableOrderStatus.amount, 83500);
+  assert.equal(selectableOrderStatus.amount, selectedTransferPage.amount);
   assert.equal((await fetch(`${baseUrl}/api/public/checkout/${selectableToken}/select-method`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -812,6 +931,36 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   })).json();
   assert.equal(paymentLinkStatus.unique_code, 0);
   assert.equal(paymentLinkStatus.amount, 64731);
+
+  const accountPaymentLinkResponse = await fetch(`${baseUrl}/api/payment-links`, {
+    method: 'POST',
+    headers: adminHeaders('sandbox'),
+    body: JSON.stringify({ amount: 64831, description: 'Transfer dengan nominal unik' })
+  });
+  assert.equal(accountPaymentLinkResponse.status, 201);
+  const accountPaymentLink = await accountPaymentLinkResponse.json();
+  const accountPaymentLinkToken = accountPaymentLink.checkout_url.split('/').pop();
+  const accountPaymentLinkSelection = await fetch(
+    `${baseUrl}/api/public/checkout/${accountPaymentLinkToken}/select-method`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ payment_method: 'account', account_id: account.id })
+    }
+  );
+  assert.equal(accountPaymentLinkSelection.status, 200);
+  const accountPaymentLinkCheckout = await (await fetch(
+    `${baseUrl}/api/public/checkout/${accountPaymentLinkToken}`
+  )).json();
+  assert.equal(accountPaymentLinkCheckout.payment_method, 'account');
+  assert.equal(accountPaymentLinkCheckout.amount, 64831 + accountPaymentLinkCheckout.unique_code);
+  assert.ok(accountPaymentLinkCheckout.unique_code >= 1 && accountPaymentLinkCheckout.unique_code <= 999);
+  const accountPaymentLinkStatus = await (await fetch(
+    `${baseUrl}/api/v1/orders/${accountPaymentLink.invoice_id}`,
+    { headers: apiHeaders }
+  )).json();
+  assert.equal(accountPaymentLinkStatus.unique_code, accountPaymentLinkCheckout.unique_code);
+  assert.equal(accountPaymentLinkStatus.amount, accountPaymentLinkCheckout.amount);
 
   const paymentLinkList = await (await fetch(`${baseUrl}/api/payment-links`, {
     headers: adminHeaders('sandbox')
@@ -907,6 +1056,20 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   });
   assert.equal(publicAccountMutationResponse.status, 202);
   assert.equal((await publicAccountMutationResponse.json()).matched, true);
+  const apiOrderSourceBeforeWebhook = new Database(path.join(tempDir, 'gateway.sqlite'), { readonly: true });
+  assert.equal(apiOrderSourceBeforeWebhook.prepare('SELECT source FROM orders WHERE invoice_id=?').get(publicAccountOrder.invoice_id).source, 'api');
+  apiOrderSourceBeforeWebhook.close();
+  let apiWebhookDelivery = null;
+  for (let attempt = 0; attempt < 100 && !apiWebhookDelivery; attempt += 1) {
+    const deliveriesResponse = await fetch(`${baseUrl}/api/deliveries?limit=10`, { headers: adminHeaders('sandbox') });
+    apiWebhookDelivery = (await deliveriesResponse.json()).data.find(delivery =>
+      delivery.invoice_id === publicAccountOrder.invoice_id) || null;
+    if (!apiWebhookDelivery) await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.ok(apiWebhookDelivery, `API-created paid invoice should create a webhook delivery record: ${serverOutput}`);
+  const apiOrderSource = new Database(path.join(tempDir, 'gateway.sqlite'), { readonly: true });
+  assert.equal(apiOrderSource.prepare('SELECT source FROM orders WHERE invoice_id=?').get(publicAccountOrder.invoice_id).source, 'api');
+  apiOrderSource.close();
   const paidPublicAccountOrder = await fetch(`${baseUrl}/api/v1/orders/${publicAccountOrder.invoice_id}`, {
     headers: apiHeaders
   });
@@ -914,6 +1077,11 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const paidPublicAccountDetails = await paidPublicAccountOrder.json();
   assert.equal(paidPublicAccountDetails.status, 'PAID');
   assert.equal(paidPublicAccountDetails.account_number, '1234567890');
+  const cancelPaidOrderResponse = await fetch(
+    `${baseUrl}/api/v1/orders/${publicAccountOrder.invoice_id}/cancel`,
+    { method: 'POST', headers: apiHeaders, body: '{}' }
+  );
+  assert.equal(cancelPaidOrderResponse.status, 409);
   assert.equal((await fetch(`${baseUrl}/api/v1/orders`, {
     method: 'POST',
     headers: { ...apiHeaders, 'content-type': 'application/json' },
@@ -1011,6 +1179,11 @@ test('listener keys, unique amount reservations and payment source work end-to-e
   const manualAccount = await manualAccountDetails.json();
   assert.equal(manualAccount.status, 'PAID');
   assert.equal(manualAccount.payment_source, 'admin_manual');
+  const adminManualWebhookDeliveries = new Database(path.join(tempDir, 'gateway.sqlite'), { readonly: true });
+  assert.equal(adminManualWebhookDeliveries.prepare(
+    'SELECT COUNT(*) AS count FROM webhook_deliveries WHERE invoice_id=?'
+  ).get('INV-ACCOUNT-MANUAL-A').count, 0);
+  adminManualWebhookDeliveries.close();
 
   const reusedAmount = await fetch(`${baseUrl}/api/orders`, {
     method: 'POST',

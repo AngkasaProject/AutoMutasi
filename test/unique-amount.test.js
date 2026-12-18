@@ -13,12 +13,18 @@ test('custom unique code is accepted when the final amount is available', () => 
 
 test('custom unique code rejects out-of-range values and amount collisions', () => {
   assert.throws(() => chooseUniqueCode(50000, new Set(), 0), UniqueAmountAllocationError);
-  assert.throws(() => chooseUniqueCode(50000, new Set([50017]), 17), error => error.status === 409);
+  assert.throws(
+    () => chooseUniqueCode(50000, new Set([50017]), 17),
+    error => error.status === 409 && error.code === 'UNIQUE_AMOUNT_CONFLICT',
+  );
 });
 
 test('automatic allocation rejects when all 999 final amounts are reserved', () => {
   const used = new Set(Array.from({ length: 999 }, (_, index) => 50001 + index));
-  assert.throws(() => chooseUniqueCode(50000, used, undefined, () => 0), error => error.status === 409);
+  assert.throws(
+    () => chooseUniqueCode(50000, used, undefined, () => 0),
+    error => error.status === 409 && error.code === 'UNIQUE_AMOUNT_CONFLICT',
+  );
 });
 
 test('base amount cannot overflow when a unique code is added', () => {

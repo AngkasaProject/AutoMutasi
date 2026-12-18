@@ -21,7 +21,7 @@ const { getCheckoutMethods } = require('../lib/checkout-methods');
 
 const router = createRouter();
 
-async function createHostedSelectionSession(req, res, { invoiceId, baseAmount, expiresAt, created, returnUrl }) {
+async function createHostedSelectionSession(req, res, { invoiceId, baseAmount, expiresAt, created, returnUrl, source }) {
   const environment = req.environment;
   const rawQrisId = req.body?.qris_id;
   const requestedQrisId = typeof rawQrisId === 'string'
@@ -29,7 +29,7 @@ async function createHostedSelectionSession(req, res, { invoiceId, baseAmount, e
     : Number.isSafeInteger(rawQrisId) ? String(rawQrisId) : rawQrisId;
   const accountId = req.body?.account_id;
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'unique_code')) {
-    return res.status(400).json({ error: 'unique_code hanya dapat dikirim jika payment_method qris dipatok saat order dibuat' });
+    return res.status(400).json({ error: 'unique_code hanya dapat dikirim jika payment_method dipatok saat order dibuat' });
   }
   if (requestedQrisId !== undefined
     && (typeof requestedQrisId !== 'string' || !/^\d{4}$/.test(requestedQrisId))) {
@@ -58,7 +58,7 @@ async function createHostedSelectionSession(req, res, { invoiceId, baseAmount, e
       amount: baseAmount,
       description: typeof description === 'string' ? description.trim() || null : null,
       environment,
-      source: 'api',
+      source,
       expires_at: expiresAt,
       created_at: created,
       return_url: returnUrl,
@@ -135,14 +135,18 @@ async function createOrder(req, res, next) {
     const created = now();
     const ttl = Math.max(1, Math.min(Number(getConfig('ORDER_TTL_MINUTES')) || 30, 1440));
     const expiresAt = new Date(Date.now() + ttl * 60000).toISOString();
+    const orderSource = req.orderSource || (req.apiKey ? 'api' : 'dashboard');
     if (checkoutMode === 'hosted' && paymentMethod === null) {
       return await createHostedSelectionSession(req, res, {
-        invoiceId: invoice_id, baseAmount, expiresAt, created, returnUrl: checkoutReturnUrl
+        invoiceId: invoice_id, baseAmount, expiresAt, created, returnUrl: checkoutReturnUrl,
+        source: orderSource
       });
     }
     let profile = null;
     let account = null;
     let reservation = null;
+    const hasCustomCode = Object.prototype.hasOwnProperty.call(req.body || {}, 'unique_code');
+    const customCode = hasCustomCode ? req.body.unique_code : undefined;
     if (paymentMethod === 'account') {
       const accountId = req.body?.account_id;
       if (typeof accountId !== 'string' || !accountId || accountId.length > 80) {
@@ -153,9 +157,9 @@ async function createOrder(req, res, next) {
       if (!account) return res.status(404).json({ error: 'Rekening aktif tidak ditemukan pada environment ini' });
       account.account_number = decryptSensitive(account.account_number);
       if (!account.account_number) return res.status(422).json({ error: 'Nomor rekening lengkap belum diatur' });
+      reservation = await reserveUniqueAmount(environment, baseAmount, customCode, expiresAt);
+      reservationId = reservation.id;
     } else {
-      const hasCustomCode = Object.prototype.hasOwnProperty.call(req.body || {}, 'unique_code');
-      const customCode = hasCustomCode ? req.body.unique_code : undefined;
       const requestedQrisId = req.body?.qris_id;
       if (requestedQrisId) {
         profile = await db.prepare('SELECT * FROM qris_profiles WHERE (qris_id=? OR id=?) AND active=1 AND environment=?')
@@ -201,23 +205,24 @@ async function createOrder(req, res, next) {
       account_number: account?.account_number || null, qris_payload: payload || '', status: 'PENDING',
       expires_at: expiresAt, created_at: created, environment,
       checkout_return_url: checkoutReturnUrl,
-      qris_id: profile?.qris_id || null, qris_name: profile?.name || null
+      qris_id: profile?.qris_id || null, qris_name: profile?.name || null,
+      source: orderSource
     };
     const checkoutLink = checkoutMode === 'hosted'
       ? prepareCheckoutLink(order.id, environment, expiresAt, created)
       : null;
     const checkoutUrl = checkoutLink?.url || null;
     const orderColumns = `(id,invoice_id,amount,base_amount,unique_code,payment_method,account_id,account_name,account_bank,account_number,
-      qris_payload,status,expires_at,created_at,environment,qris_id,qris_name,checkout_return_url)`;
+      qris_payload,status,expires_at,created_at,environment,qris_id,qris_name,checkout_return_url,source)`;
     const orderValues = [
       order.id, order.invoice_id, order.amount, order.base_amount, order.unique_code, order.payment_method,
       order.account_id, order.account_name, order.account_bank, encryptSensitive(order.account_number), order.qris_payload,
       order.status, order.expires_at, order.created_at, order.environment, order.qris_id, order.qris_name,
-      order.checkout_return_url, reservation?.id || null, reservation?.id || null, environment, invoice_id
+      order.checkout_return_url, order.source, reservation?.id || null, reservation?.id || null, environment, invoice_id
     ];
     const statements = [{
       sql: `INSERT INTO orders ${orderColumns}
-        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
       WHERE (? IS NULL OR EXISTS (SELECT 1 FROM amount_reservations WHERE id=? AND order_id IS NULL))
         AND NOT EXISTS (
           SELECT 1 FROM checkout_sessions WHERE environment=? AND invoice_id=?
@@ -264,10 +269,15 @@ async function createOrder(req, res, next) {
     });
   } catch (e) {
     if (reservationId) await db.prepare('DELETE FROM amount_reservations WHERE id=? AND order_id IS NULL').run(reservationId);
-    if (e instanceof UniqueAmountAllocationError) return res.status(e.status).json({ error: e.message });
+    if (e instanceof UniqueAmountAllocationError) {
+      return res.status(e.status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') {
       if (String(e.message).includes('amount_reservations')) {
-        return res.status(409).json({ error: 'Nominal akhir baru saja dipakai order lain; coba lagi' });
+        return res.status(409).json({
+          error: 'Nominal akhir baru saja dipakai order lain; coba lagi',
+          code: 'UNIQUE_AMOUNT_CONFLICT',
+        });
       }
       return res.status(409).json({ error: 'invoice_id sudah dipakai pada environment ini' });
     }
@@ -276,7 +286,43 @@ async function createOrder(req, res, next) {
 }
 
 router.post('/orders', admin, createOrder);
-router.post('/v1/orders', requireApiKey, requireApiPaymentMethod, createOrder);
+router.post('/v1/orders', requireApiKey, (req, res, next) => { req.orderSource = 'api'; next(); }, createOrder);
+
+router.post('/v1/orders/:invoice_id/cancel', requireApiKey, async (req, res) => {
+  const order = await db.prepare(
+    'SELECT id,status FROM orders WHERE invoice_id=? AND environment=?'
+  ).get(req.params.invoice_id, req.environment);
+  if (!order) return res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+  if (!['PENDING', 'EXPIRED'].includes(order.status)) {
+    return res.status(409).json({ error: 'Order sudah diproses dan tidak dapat dibatalkan', status: order.status });
+  }
+
+  const results = await db.batch([
+    {
+      sql: "UPDATE orders SET status='EXPIRED' WHERE id=? AND environment=? AND status IN ('PENDING','EXPIRED')",
+      values: [order.id, req.environment]
+    },
+    {
+      sql: `DELETE FROM amount_reservations WHERE order_id=? AND EXISTS (
+        SELECT 1 FROM orders WHERE id=? AND environment=? AND status='EXPIRED'
+      )`,
+      values: [order.id, order.id, req.environment]
+    }
+  ]);
+  if (!results[0]?.changes && order.status !== 'EXPIRED') {
+    const latest = await db.prepare(
+      'SELECT status FROM orders WHERE id=? AND environment=?'
+    ).get(order.id, req.environment);
+    if (latest?.status === 'EXPIRED') {
+      return res.json({ invoice_id: req.params.invoice_id, status: 'EXPIRED' });
+    }
+    return res.status(409).json({
+      error: 'Order sudah diproses dan tidak dapat dibatalkan',
+      status: latest?.status || order.status
+    });
+  }
+  return res.json({ invoice_id: req.params.invoice_id, status: 'EXPIRED' });
+});
 
 async function renewCheckoutLink(req, res) {
   const order = await db.prepare('SELECT * FROM orders WHERE invoice_id=? AND environment=?')
@@ -370,7 +416,7 @@ router.post('/orders/:invoice_id/mark-paid', admin, async (req, res) => {
     account_id: order.account_id, account_name: order.account_name, account_bank: order.account_bank,
     verification_method: 'admin_manual', confirmed_by: req.adminUser.username, reason
   };
-  await dispatchWebhooks(event, environment);
+  if (order.source === 'api') await dispatchWebhooks(event, environment);
   res.json({ ok: true, invoice_id: order.invoice_id, status: 'PAID', payment_source: 'admin_manual' });
 });
 

@@ -72,7 +72,11 @@ async function sendNodeWebhook(target, headers, body) {
     };
     const outgoing = request(target, requestOptions, response => {
       response.resume();
-      resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode });
+      resolve({
+        ok: response.statusCode >= 200 && response.statusCode < 300,
+        status: response.statusCode,
+        location: response.headers.location
+      });
     });
     outgoing.on('error', reject);
     outgoing.end(body);
@@ -84,20 +88,32 @@ async function deliver(event, url, secret, environment) {
   const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
   const deliveryId = crypto.randomUUID();
   let status;
+  let errorDetail = null;
   try {
     const target = validateWebhookUrl(url);
     const headers = { 'content-type': 'application/json', 'x-event-id': event.id, 'x-signature': signature };
     const response = getRuntime().environment?.DB
-      ? await fetch(target, { method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(8000) })
+      ? await fetch(target, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(8000) })
       : await sendNodeWebhook(target, headers, body);
-    status = response.ok ? 'DELIVERED' : `HTTP_${response.status}`;
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      status = 'REJECTED_REDIRECT';
+      if (response.location) {
+        try {
+          const redirect = new URL(response.location, target);
+          errorDetail = `${redirect.origin}${redirect.pathname}`.slice(0, 300);
+        } catch {}
+      }
+    } else {
+      status = response.ok ? 'DELIVERED' : `HTTP_${response.status}`;
+    }
   } catch (error) {
-    status = String(error.message).toLowerCase().includes('redirect')
-      ? 'REJECTED_REDIRECT'
-      : 'FAILED';
+    const message = String(error.message || 'Pengiriman gagal');
+    status = message.toLowerCase().includes('redirect') ? 'REJECTED_REDIRECT' : 'FAILED';
+    errorDetail = message.slice(0, 300);
   }
-  await db.prepare('INSERT INTO webhook_deliveries (id,event_id,url,status,attempted_at,environment) VALUES(?,?,?,?,?,?)')
-    .run(deliveryId, event.id, url, status, now(), environment);
+  await db.prepare(`INSERT INTO webhook_deliveries
+    (id,event_id,url,status,attempted_at,environment,invoice_id,error_detail) VALUES(?,?,?,?,?,?,?,?)`)
+    .run(deliveryId, event.id, url, status, now(), environment, event.invoice_id || null, errorDetail);
 }
 
 async function dispatchWebhooks(event, environment) {
@@ -107,7 +123,7 @@ async function dispatchWebhooks(event, environment) {
   ));
   const executionContext = getRuntime().executionContext;
   if (executionContext?.waitUntil) executionContext.waitUntil(pending);
-  else void pending.catch(error => console.error('Gagal mencatat pengiriman webhook', error));
+  else await pending;
 }
 
 module.exports = { deliver, dispatchWebhooks, validateWebhookUrl, resolvePublicAddresses };

@@ -11,8 +11,17 @@ object ListenerConfig {
   const val SELECTED_PACKAGES = "selected_packages"
   const val LISTENER_ENABLED = "listener_enabled"
   const val FORWARD_ALL_APPS = "forward_all_apps"
+  const val DEVICE_ID = "device_id"
 
   fun apiKeyPreference(environment: String) = "api_key_$environment"
+
+  fun deviceId(context: Context): String {
+    val prefs = preferences(context)
+    prefs.getString(DEVICE_ID, null)?.let { return it }
+    val id = java.util.UUID.randomUUID().toString()
+    prefs.edit().putString(DEVICE_ID, id).apply()
+    return id
+  }
   fun accountPreference(environment: String) = "account_id_$environment"
 
   fun selectedPackages(prefs: android.content.SharedPreferences): Set<String> {

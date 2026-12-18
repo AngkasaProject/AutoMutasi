@@ -19,6 +19,7 @@ export interface DashboardData {
   qrisProfiles: QrisProfile[]
   apiKeys: ApiKey[]
   listenerKeys: ListenerKey[]
+  listenerEvents: ListenerEvent[]
   paymentAudits: PaymentAudit[]
 }
 
@@ -76,6 +77,8 @@ export interface Delivery {
   url: string
   status: string
   attempted_at: string
+  invoice_id?: string | null
+  error_detail?: string | null
 }
 
 export interface CheckoutReturnOrigin {
@@ -94,6 +97,8 @@ export interface CheckoutBranding {
 export interface PublicCheckout {
   invoice_id: string
   amount: number
+  base_amount?: number
+  unique_code?: number
   payment_method: PaymentMethod | null
   description?: string | null
   fixed_amount?: boolean
@@ -234,6 +239,17 @@ export interface ListenerInfo {
   keys: ListenerKey[]
 }
 
+export interface ListenerEvent {
+  id: string
+  device_id: string
+  stage: string
+  source: string | null
+  reference: string | null
+  amount: number | null
+  detail: string | null
+  created_at: string
+}
+
 async function publicRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
     ...options,
@@ -315,6 +331,7 @@ export const api = {
   apiKeys: () => request<ApiKey[]>('/api/keys'),
   listenerKeys: () => request<ListenerKey[]>('/api/listener-keys'),
   listenerInfo: () => request<ListenerInfo>('/api/listener'),
+  listenerEvents: (limit = 50) => request<Paged<ListenerEvent>>(`/api/listener-events?limit=${limit}`),
   accounts: () => request<Account[]>('/api/accounts'),
   checkoutReturnOrigins: () => request<CheckoutReturnOrigin[]>('/api/checkout-return-origins'),
   checkoutBranding: () => request<CheckoutBranding>('/api/checkout-branding'),

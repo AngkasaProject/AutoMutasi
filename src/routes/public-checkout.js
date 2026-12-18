@@ -107,6 +107,8 @@ router.get('/:token', async (req, res, next) => {
   const result = {
     ...publicStatusPayload(checkout),
     amount: order?.amount ?? session.amount,
+    base_amount: order?.base_amount ?? session.amount,
+    unique_code: order?.unique_code ?? 0,
     description: session?.description || null,
     fixed_amount: session?.source === 'dashboard',
     created_at: order?.created_at || session?.created_at,
@@ -194,9 +196,9 @@ router.post('/:token/select-method', async (req, res) => {
     if (paymentMethod === 'qris') {
       if (!methods.qrisProfile) return res.status(503).json({ error: 'QRIS aktif belum dikonfigurasi untuk checkout ini' });
       profile = methods.qrisProfile;
-      reservation = session.source === 'dashboard'
-        ? await reserveExactAmount(session.environment, session.amount, session.expires_at)
-        : await reserveUniqueAmount(session.environment, session.amount, undefined, session.expires_at);
+      reservation = session.source === 'api'
+        ? await reserveUniqueAmount(session.environment, session.amount, undefined, session.expires_at)
+        : await reserveExactAmount(session.environment, session.amount, session.expires_at);
     } else {
       const requestedAccountId = req.body?.account_id || session.account_id;
       if (session.account_id && req.body?.account_id && req.body.account_id !== session.account_id) {
@@ -208,7 +210,7 @@ router.post('/:token/select-method', async (req, res) => {
       account = methods.accounts.find(item => item.id === requestedAccountId);
       if (!account) return res.status(404).json({ error: 'Rekening aktif tidak ditemukan pada environment ini' });
       account.account_number = decryptSensitive(account.account_number);
-      reservation = await reserveExactAmount(session.environment, session.amount, session.expires_at);
+      reservation = await reserveUniqueAmount(session.environment, session.amount, undefined, session.expires_at);
     }
 
     let payload = null;
@@ -229,13 +231,13 @@ router.post('/:token/select-method', async (req, res) => {
       paymentMethod, account?.id || null, account?.name || null, account?.bank || null,
       encryptSensitive(account?.account_number || null), payload || '', 'PENDING', session.expires_at,
       timestamp, session.environment, profile?.qris_id || null, profile?.name || null, session.return_url,
-      session.id, timestamp, session.environment, session.invoice_id, reservation.id
+      session.source === 'api' ? 'api' : 'dashboard', session.id, timestamp, session.environment, session.invoice_id, reservation.id
     ];
     const statements = [{
       sql: `INSERT INTO orders
         (id,invoice_id,amount,base_amount,unique_code,payment_method,account_id,account_name,account_bank,
-         account_number,qris_payload,status,expires_at,created_at,environment,qris_id,qris_name,checkout_return_url)
-        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+         account_number,qris_payload,status,expires_at,created_at,environment,qris_id,qris_name,checkout_return_url,source)
+           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
         WHERE EXISTS (SELECT 1 FROM checkout_sessions WHERE id=? AND status='PENDING'
           AND expires_at>? AND revoked_at IS NULL AND order_id IS NULL)
           AND NOT EXISTS (SELECT 1 FROM orders WHERE environment=? AND invoice_id=?)
@@ -264,9 +266,14 @@ router.post('/:token/select-method', async (req, res) => {
     res.json({ ok: true, invoice_id: session.invoice_id, payment_method: paymentMethod });
   } catch (error) {
     if (reservation) await db.prepare('DELETE FROM amount_reservations WHERE id=? AND order_id IS NULL').run(reservation.id);
-    if (error instanceof UniqueAmountAllocationError) return res.status(error.status).json({ error: error.message });
+    if (error instanceof UniqueAmountAllocationError) {
+      return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-      return res.status(409).json({ error: 'Nominal pembayaran sudah dipakai order pending lain di environment ini' });
+      return res.status(409).json({
+        error: 'Nominal pembayaran sudah dipakai order pending lain di environment ini',
+        code: 'UNIQUE_AMOUNT_CONFLICT',
+      });
     }
     throw error;
   }

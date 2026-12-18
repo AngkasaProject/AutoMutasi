@@ -44,22 +44,22 @@ const navigation = [
   }
 ]
 
-const qrisRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
+const qrisRequest = `curl --request POST "$API_ENDPOINT/orders" \\
   --header "Content-Type: application/json" \\
   --header "X-API-Key: $QRIS_API_KEY" \\
   --data '{"invoice_id":"INV-2001","amount":50000,"qris_id":"4821"}'`
 
-const accountRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
+const accountRequest = `curl --request POST "$API_ENDPOINT/orders" \\
   --header "Content-Type: application/json" \\
   --header "X-API-Key: $QRIS_API_KEY" \\
   --data '{"invoice_id":"INV-2002","amount":75000,"payment_method":"account","account_id":"ACCOUNT_ID"}'`
 
-const hostedRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
+const hostedRequest = `curl --request POST "$API_ENDPOINT/orders" \\
   --header "Content-Type: application/json" \\
   --header "X-API-Key: $QRIS_API_KEY" \\
   --data '{"invoice_id":"INV-2003","amount":75000,"payment_method":"account","account_id":"ACCOUNT_ID","checkout_mode":"hosted","return_url":"https://shop.example/checkout/complete"}'`
 
-const hostedChoiceRequest = `curl --request POST "$BASE_URL/api/v1/orders" \\
+const hostedChoiceRequest = `curl --request POST "$API_ENDPOINT/orders" \\
   --header "Content-Type: application/json" \\
   --header "X-API-Key: $QRIS_API_KEY" \\
   --data '{"invoice_id":"INV-2004","amount":75000,"checkout_mode":"hosted","return_url":"https://shop.example/checkout/complete"}'`
@@ -117,7 +117,7 @@ const errors = [
   { id: 'unauthorized', status: '401', when: 'API Key tidak ada atau tidak valid', action: 'Kirim X-API-Key yang aktif dan gunakan key untuk environment yang benar.' },
   { id: 'not-found', status: '404', when: 'QRIS, rekening aktif, atau invoice tidak ditemukan', action: 'Periksa ID dan pastikan resource berada di environment API Key.' },
   { id: 'conflict-invoice', status: '409', when: 'invoice_id sudah digunakan', action: 'Untuk order baru, buat invoice_id baru. Setelah timeout, cek status invoice yang sama sebelum mengulang create.' },
-  { id: 'conflict-amount', status: '409', when: 'Nominal QRIS akhir sudah dipakai atau semua kode sedang terpakai', action: 'Coba lagi setelah order selesai atau gunakan unique_code lain.' },
+  { id: 'conflict-amount', status: '409', when: 'Nominal akhir QRIS atau transfer rekening sudah dipakai, atau semua kode sedang terpakai', action: 'Coba lagi setelah order selesai atau gunakan unique_code lain.' },
   { id: 'too-large', status: '413', when: 'Body request melebihi batas 32 KB', action: 'Kirim body JSON yang lebih kecil.' },
   { id: 'invalid-payment-config', status: '422', when: 'Payload QRIS tidak valid atau rekening belum memiliki nomor lengkap', action: 'Perbaiki payload QRIS atau lengkapi nomor rekening tujuan.' },
   { id: 'qris-unavailable', status: '503', when: 'Profil QRIS belum aktif/tersedia pada environment tersebut', action: 'Aktifkan dan validasi profil QRIS di environment yang terikat dengan API Key.' },
@@ -131,6 +131,7 @@ export function ApiDocsView() {
   )
   const environment = getEnvironment()
   const serverOrigin = window.location.origin
+  const apiEndpoint = `${serverOrigin}/api/v1`
 
   const scrollToSection = (id: string) => {
     setActiveSection(id)
@@ -215,10 +216,15 @@ export function ApiDocsView() {
               Semua endpoint REST di bawah ini membutuhkan header <code>X-API-Key</code>. Key terikat pada
               environment saat diterbitkan sehingga tidak perlu mengirim header environment tambahan.
             </p>
-            <CodeBlock>{`X-API-Key: qpk_sandbox_...`}</CodeBlock>
+            <CodeBlock>{`API_ENDPOINT=${apiEndpoint}
+X-API-Key: qpk_sandbox_...`}</CodeBlock>
             <p>
               Listener memakai kredensial berbeda, yaitu <code>Authorization: Bearer &lt;listener-key&gt;</code>.
               Jangan menggunakan Listener API Key untuk endpoint REST.
+            </p>
+            <p>
+              Contoh REST memakai <code>$API_ENDPOINT</code> dari halaman API Key. Hosted checkout memakai
+              origin gateway terpisah, bukan base URL REST.
             </p>
             <p>
               API Key adalah kredensial backend. Jangan menaruhnya di browser, aplikasi mobile pengguna, bundle
@@ -269,10 +275,9 @@ export function ApiDocsView() {
           <DocSection id="amounts" title="Amount and Unique Code">
             <ul className="list-inside list-disc space-y-2">
               <li><code>amount</code> adalah nominal dasar sebagai integer positif atau string digit tanpa pemisah.</li>
-              <li>Untuk QRIS, sistem menambahkan kode unik 1 sampai 999 secara acak jika <code>unique_code</code> tidak dikirim.</li>
-              <li><code>unique_code</code> QRIS dapat ditentukan sendiri dengan integer 1 sampai 999; nominal akhir adalah jumlah keduanya.</li>
-              <li>Nominal akhir QRIS yang masih digunakan order pending tidak dapat dipakai ulang dalam environment yang sama.</li>
-              <li>Transfer rekening memakai nominal persis yang diminta dan <code>unique_code</code> bernilai 0.</li>
+              <li>QRIS dan transfer rekening menggunakan kode unik acak 1 sampai 999 jika <code>unique_code</code> tidak dikirim.</li>
+              <li><code>unique_code</code> dapat ditentukan sendiri dengan integer 1 sampai 999 untuk order dengan <code>payment_method</code> yang sudah dipatok.</li>
+              <li>Nominal akhir QRIS maupun rekening adalah nominal dasar ditambah kode unik; nominal akhir pada order pending tidak dapat dipakai ulang dalam environment yang sama.</li>
               <li>Format seperti <code>&quot;50.000&quot;</code> ditolak karena pemisah ribuan ambigu. Tidak ada konfigurasi biaya/harga layanan pada API.</li>
             </ul>
           </DocSection>
@@ -327,16 +332,21 @@ export function ApiDocsView() {
             description="Tagihan nominal tetap yang dibuat dari dashboard dan dibagikan sebagai tautan."
           >
             <p>
-              Buat PaymentLink melalui menu PaymentLink di dashboard. Invoice ID dibuat otomatis, deskripsi bersifat
-              opsional, dan nominal tetap sama dengan yang dimasukkan. Pelanggan memakai halaman hosted yang sama
-              untuk memilih QRIS atau rekening aktif. PaymentLink menggunakan satu order; jika QRIS dipilih, kode
-              unik tidak ditambahkan agar nominal tetap persis.
+              Buat PaymentLink melalui menu PaymentLink di dashboard. Invoice ID dibuat otomatis dan deskripsi
+              bersifat opsional. Pelanggan memakai halaman hosted yang sama untuk memilih QRIS atau rekening aktif.
+              PaymentLink menggunakan satu order; pilihan QRIS tetap memakai nominal tetap tanpa kode unik,
+              sedangkan transfer rekening mendapat kode unik 1 sampai 999 seperti order rekening lainnya.
             </p>
             <p>
               Link berlaku mengikuti TTL order. Daftar PaymentLink menampilkan status dan masa berlaku. Jika URL
               hilang, terbitkan URL baru dari daftar untuk mencabut token sebelumnya. Pembatalan PaymentLink menutup
               order yang masih pending. Mengunjungi ulang link yang sama melanjutkan tagihan yang sama, bukan membuat
               tagihan kedua.
+            </p>
+            <p>
+              Integrasi dapat membatalkan order API yang masih menunggu melalui
+              <code>POST /api/v1/orders/{'{invoice_id}'}/cancel</code>. Order ditutup sebagai <code>EXPIRED</code>,
+              reservasi nominal unik dilepas, dan order yang sudah dibayar tidak dapat dibatalkan.
             </p>
             <p>
               PaymentLink berbeda dari Branding checkout: pengaturan branding hanya mengubah nama merchant, logo,
@@ -361,8 +371,8 @@ export function ApiDocsView() {
               </table>
             </div>
             <p>
-              Ganti <code>{serverOrigin}</code> dengan base URL server yang tertera di halaman API Key bila
-              aplikasi integrator tidak berjalan pada host yang sama.
+              Base URL REST pada halaman API Key berakhir dengan <code>/api/v1</code>. Endpoint hosted checkout
+              berada di origin gateway dan ditampilkan terpisah pada contoh terkait.
             </p>
           </DocSection>
 
@@ -371,7 +381,7 @@ export function ApiDocsView() {
             title="Available Accounts"
             description="Endpoint ini hanya mengembalikan rekening aktif yang sudah memiliki nomor lengkap di environment API Key; nomor lengkap tidak dikirim pada daftar."
           >
-            <CodeBlock>{`GET ${serverOrigin}/api/v1/accounts
+            <CodeBlock>{`GET ${apiEndpoint}/accounts
 X-API-Key: $QRIS_API_KEY`}</CodeBlock>
             <CodeBlock>{`[
   {
@@ -404,8 +414,8 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
             <CodeBlock>{accountRequest}</CodeBlock>
             <p>
               <code>invoice_id</code> harus unik dalam environment, 1 sampai 80 karakter yang terdiri dari huruf,
-              angka, titik, garis bawah, atau tanda hubung. QRIS mengembalikan kode unik; transfer tidak memakai
-              kode unik dan tidak menghasilkan gambar QR.
+              angka, titik, garis bawah, atau tanda hubung. Respons QRIS dan transfer memuat <code>amount</code>
+              final, <code>base_amount</code>, dan <code>unique_code</code>. Transfer tidak menghasilkan gambar QR.
             </p>
           </DocSection>
 
@@ -447,8 +457,8 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
   "checkout_url": "${serverOrigin}/#/pay/<opaque-token>"
 }`}</CodeBlock>
             <p>
-  Pelanggan memilih QRIS atau rekening aktif pada halaman. QRIS memakai kode unik seperti order QRIS
-  biasa; transfer memakai nominal persis yang diminta. Jika <code>account_id</code> disertakan pada
+  Pelanggan memilih QRIS atau rekening aktif pada halaman. QRIS memakai nominal tetap pada PaymentLink dashboard;
+  transfer rekening memakai kode unik 1 sampai 999. Jika <code>account_id</code> disertakan pada
   request tanpa metode, pilihan rekening transfer dipatok ke rekening tersebut.
             </p>
             <p>
@@ -462,7 +472,7 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
               Jika URL hilang atau terkompromi, panggil endpoint rotasi dengan API Key. Rotasi hanya tersedia
               untuk order hosted yang pending dan belum kedaluwarsa, serta langsung mencabut token sebelumnya:
             </p>
-            <CodeBlock>{`POST ${serverOrigin}/api/v1/orders/INV-2003/checkout-link
+            <CodeBlock>{`POST ${apiEndpoint}/orders/INV-2003/checkout-link
 X-API-Key: $QRIS_API_KEY`}</CodeBlock>
             <p>
               Endpoint publik checkout menggunakan token sebagai bearer credential dan mengembalikan data minimal
@@ -500,7 +510,7 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
               Poll status memakai invoice yang sama dengan order. Gunakan interval wajar dan hentikan polling
               setelah status terminal <code>PAID</code> atau <code>EXPIRED</code>.
             </p>
-            <CodeBlock>{`GET ${serverOrigin}/api/v1/orders/INV-2001
+            <CodeBlock>{`GET ${apiEndpoint}/orders/INV-2001
 X-API-Key: $QRIS_API_KEY`}</CodeBlock>
             <CodeBlock>{`{
   "invoice_id": "INV-2001",
@@ -544,9 +554,7 @@ X-API-Key: $QRIS_API_KEY`}</CodeBlock>
   "verification_method": "android_listener"
 }`}</CodeBlock>
             <p>
-              Webhook dikirim ketika order berstatus PAID, baik melalui listener maupun konfirmasi manual admin.
-              Pengiriman hanya dilakukan satu kali sebagai notifikasi cepat. Periksa Delivery History dan gunakan
-              polling status REST untuk mengetahui status terbaru atau mengganti notifikasi yang terlewat.
+              Webhook hanya dikirim untuk invoice yang dibuat melalui REST API dan sudah berstatus PAID. Listener Android atau konfirmasi manual admin dapat melunasi invoice API dan memicu webhook. Invoice dashboard/PaymentLink tidak mengirim webhook. URL penerima harus merespons langsung tanpa redirect; pengiriman hanya satu kali, tanpa retry otomatis. Gunakan Delivery History dan polling REST untuk memeriksa status.
             </p>
           </DocSection>
 
